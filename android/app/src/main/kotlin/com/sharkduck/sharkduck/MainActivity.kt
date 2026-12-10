@@ -42,11 +42,11 @@ class MainActivity : FlutterActivity() {
 
     private fun requestScan(result: MethodChannel.Result) {
         if (pending != null || waitingForPermission) {
-            result.error("busy", "正在搜索附近设备", null)
+            result.error("busy", null, null)
             return
         }
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
-            result.error("unavailable", "当前设备不可用蓝牙扫描", null)
+            result.error("unavailable", null, null)
             return
         }
         pending = result
@@ -79,7 +79,7 @@ class MainActivity : FlutterActivity() {
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
             beginScan()
         } else {
-            finishScan("permission", "附近设备权限未授予，可以手动输入 IP")
+            finishScan("permission")
         }
     }
 
@@ -88,12 +88,12 @@ class MainActivity : FlutterActivity() {
         try {
             val bluetooth = getSystemService(BluetoothManager::class.java)?.adapter
             if (bluetooth?.isEnabled != true) {
-                finishScan("disabled", "请开启蓝牙，或手动输入 IP")
+                finishScan("disabled")
                 return
             }
             val activeScanner = bluetooth.bluetoothLeScanner
             if (activeScanner == null) {
-                finishScan("unavailable", "暂时无法扫描附近设备")
+                finishScan("unavailable")
                 return
             }
             val observer = object : ScanCallback() {
@@ -108,7 +108,7 @@ class MainActivity : FlutterActivity() {
                 override fun onScanFailed(errorCode: Int) {
                     handler.post {
                         if (callback === this) {
-                            finishScan("scan_failed", "扫描暂不可用，可以手动输入 IP")
+                            finishScan("scan_failed")
                         }
                     }
                 }
@@ -121,9 +121,9 @@ class MainActivity : FlutterActivity() {
             activeScanner.startScan(emptyList(), settings, observer)
             handler.postDelayed(deadline, 5000)
         } catch (error: SecurityException) {
-            finishScan("permission", "附近设备权限不可用")
+            finishScan("permission")
         } catch (error: IllegalStateException) {
-            finishScan("scan_failed", "蓝牙扫描不可用")
+            finishScan("scan_failed")
         }
     }
 
@@ -137,7 +137,7 @@ class MainActivity : FlutterActivity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun finishScan(code: String? = null, message: String? = null) {
+    private fun finishScan(code: String? = null) {
         handler.removeCallbacks(deadline)
         val observer = callback
         callback = null
@@ -153,7 +153,7 @@ class MainActivity : FlutterActivity() {
         scanner = null
         val request = pending
         pending = null
-        if (code == null) request?.success(results.toList()) else request?.error(code, message, null)
+        if (code == null) request?.success(results.toList()) else request?.error(code, null, null)
         results.clear()
     }
 

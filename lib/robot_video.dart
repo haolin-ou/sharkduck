@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import 'app_strings.dart';
 import 'robot_api.dart';
 
 enum VideoPhase { idle, connecting, live, failed }
@@ -23,6 +24,9 @@ abstract class RobotVideo extends ChangeNotifier {
 }
 
 class WebRtcRobotVideo extends RobotVideo {
+  WebRtcRobotVideo({this.strings = AppStrings.zh});
+
+  final AppStrings strings;
   _VideoAttempt? _attempt;
   VideoPhase _phase = VideoPhase.idle;
   String? _message;
@@ -57,7 +61,7 @@ class WebRtcRobotVideo extends RobotVideo {
 
     next.timeout = Timer(
       const Duration(seconds: 18),
-      () => _fail(next, '等待视频超时。检查摄像头服务和局域网。'),
+      () => _fail(next, strings.videoTimeout),
     );
     try {
       await next.renderer.initialize();
@@ -105,14 +109,14 @@ class WebRtcRobotVideo extends RobotVideo {
                 if (signal != null) await _signal(next, signal);
               })
               .catchError((Object _) {
-                _fail(next, '视频协商未完成');
+                _fail(next, strings.videoNegotiationFailed);
               });
         },
-        onDone: () => _fail(next, '视频信令已断开'),
-        onError: (Object _) => _fail(next, '无法连接视频信令'),
+        onDone: () => _fail(next, strings.videoSignalingDisconnected),
+        onError: (Object _) => _fail(next, strings.videoSignalingUnavailable),
       );
     } catch (_) {
-      _fail(next, '无法连接视频信令。确认设备已启用摄像头。');
+      _fail(next, strings.videoCameraUnavailable);
     }
   }
 
@@ -188,7 +192,7 @@ class WebRtcRobotVideo extends RobotVideo {
             state ==
                 RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
             state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
-          _fail(attempt, '视频传输已断开');
+          _fail(attempt, strings.videoTransportLost);
         }
       };
     } else if (type == 'peer' && message['sessionId'] == attempt.sessionId) {
@@ -228,7 +232,7 @@ class WebRtcRobotVideo extends RobotVideo {
         }
       }
     } else if (type == 'error' || type == 'endSession') {
-      _fail(attempt, '设备结束了视频会话');
+      _fail(attempt, strings.videoSessionEnded);
     }
   }
 

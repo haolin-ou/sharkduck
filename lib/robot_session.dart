@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'app_strings.dart';
 import 'robot_api.dart';
 
 enum RobotConnectionState {
@@ -25,10 +26,12 @@ typedef RobotApiFactory = RobotApi Function(RobotEndpoint endpoint);
 class RobotSession extends ChangeNotifier {
   RobotSession({
     RobotApiFactory? apiFactory,
+    this.strings = AppStrings.zh,
     this.inputInterval = const Duration(milliseconds: 100),
     this.telemetryTimeout = const Duration(seconds: 3),
   }) : _apiFactory = apiFactory ?? RobotApi.new;
 
+  final AppStrings strings;
   final RobotApiFactory _apiFactory;
   final Duration inputInterval, telemetryTimeout;
   final Stopwatch _clock = Stopwatch()..start();
@@ -245,7 +248,7 @@ class RobotSession extends ChangeNotifier {
     } catch (_) {
       if (!_current(generation, api)) return;
       capabilities = const RobotCapabilities();
-      feedback = '设备能力暂不可用';
+      feedback = strings.capabilitiesUnavailable;
       _notify();
     }
     try {
@@ -279,7 +282,7 @@ class RobotSession extends ChangeNotifier {
   Future<void> _poll(int generation, RobotApi api) async {
     if (!_current(generation, api)) return;
     if (!telemetryFresh) {
-      _loseConnection(generation, api, '遥测已失联');
+      _loseConnection(generation, api, strings.telemetryLost);
       return;
     }
     if (_polling) return;
@@ -296,11 +299,11 @@ class RobotSession extends ChangeNotifier {
     } on RobotException catch (error) {
       if (_current(generation, api) &&
           (error.kind == RobotFailure.unauthorized || !telemetryFresh)) {
-        _loseConnection(generation, api, error.label);
+        _loseConnection(generation, api, error.localizedLabel(strings));
       }
     } catch (_) {
       if (_current(generation, api) && !telemetryFresh) {
-        _loseConnection(generation, api, '机器人服务不可达');
+        _loseConnection(generation, api, strings.robotUnreachable);
       }
     } finally {
       if (_current(generation, api)) _polling = false;
@@ -478,7 +481,7 @@ class RobotSession extends ChangeNotifier {
 
   Future<void> _rejectInput(_Gesture gesture) async {
     if (_gesture != gesture) return;
-    feedback = '操控已停止，请重新按下';
+    feedback = strings.inputStopped;
     await stopInput();
   }
 
@@ -640,9 +643,9 @@ class RobotSession extends ChangeNotifier {
     } finally {
       if (_gesture == gesture) {
         feedback = switch (outcome) {
-          CommandOutcome.accepted => '设备已受理，请查看状态回读',
-          CommandOutcome.unknown => '结果待确认，请查看状态回读',
-          _ => '操作未获得设备确认',
+          CommandOutcome.accepted => strings.commandAccepted,
+          CommandOutcome.unknown => strings.commandUnknown,
+          _ => strings.commandUnconfirmed,
         };
         if (finiteActionRunning) {
           _notify();
@@ -673,20 +676,38 @@ class RobotSession extends ChangeNotifier {
     return _Gesture(api, id, _generation);
   }
 
+  String get _diagnosticConnection => switch (state) {
+    RobotConnectionState.disconnected => strings.disconnected,
+    RobotConnectionState.connecting => strings.connecting,
+    RobotConnectionState.connected => strings.connected,
+    RobotConnectionState.reconnecting => strings.reconnecting,
+    RobotConnectionState.suspended => strings.connectionPaused,
+    RobotConnectionState.failed => strings.connectionFailed,
+  };
+
+  String get authorityLabel => switch (authority) {
+    ControlAuthority.available => strings.controlAvailable,
+    ControlAuthority.local => strings.localControl,
+    ControlAuthority.physical => strings.physicalPriority,
+    ControlAuthority.other => strings.otherSession,
+    ControlAuthority.unavailable => strings.controlUnavailable,
+  };
+
   String sanitizedDiagnostics() => [
     'SharkDuck Android',
-    '连接状态 ${state.name}',
-    '遥测 ${telemetryFresh ? '收到' : '缺失或过期'}',
-    '控制权 ${authority.name}',
-    '控制协议 ${capabilities.timedInput ? 'v1' : '不可用'}',
-    '连接尝试 $_connectionAttempts',
-    '遥测接收 $_receivedSamples',
-    '输入帧接收 $_acceptedFrames',
-    '释放未确认 $_releaseFailures',
+    '${strings.connectionState} $_diagnosticConnection',
+    '${strings.telemetry} ${telemetryFresh ? strings.telemetryReceived : strings.telemetryStale}',
+    '${strings.authority} $authorityLabel',
+    '${strings.controlProtocol} ${capabilities.timedInput ? 'v1' : strings.unavailable}',
+    '${strings.connectionAttempts} $_connectionAttempts',
+    '${strings.samplesReceived} $_receivedSamples',
+    '${strings.inputFramesReceived} $_acceptedFrames',
+    '${strings.unconfirmedReleases} $_releaseFailures',
   ].join('\n');
 
-  String _failureLabel(Object error) =>
-      error is RobotException ? error.label : '机器人服务不可达';
+  String _failureLabel(Object error) => error is RobotException
+      ? error.localizedLabel(strings)
+      : strings.robotUnreachable;
 
   void _notify() {
     if (!_disposed) notifyListeners();

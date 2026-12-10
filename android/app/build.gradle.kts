@@ -29,6 +29,23 @@ android {
         versionName = flutter.versionName
     }
 
+    buildFeatures {
+        resValues = true
+    }
+
+    flavorDimensions += "language"
+    productFlavors {
+        create("zh") {
+            dimension = "language"
+            resValue("string", "app_name", "SharkDuck · 鲨鱼鸭")
+        }
+        create("en") {
+            dimension = "language"
+            applicationIdSuffix = ".en"
+            resValue("string", "app_name", "SharkDuck (English)")
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

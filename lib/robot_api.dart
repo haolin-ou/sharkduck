@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'app_strings.dart';
+
 typedef JsonMap = Map<String, Object?>;
 
 class RobotEndpoint {
@@ -10,7 +12,10 @@ class RobotEndpoint {
   final String host;
   final int port;
 
-  static RobotEndpoint parse(String input) {
+  static RobotEndpoint parse(
+    String input, {
+    AppStrings strings = AppStrings.zh,
+  }) {
     final text = input.trim();
     final uri = Uri.tryParse(text.contains('://') ? text : 'http://$text');
     if (uri == null ||
@@ -20,11 +25,11 @@ class RobotEndpoint {
         uri.hasQuery ||
         uri.hasFragment ||
         !isLanAddress(uri.host)) {
-      throw const FormatException('请输入机器人局域网 IPv4 地址');
+      throw FormatException(strings.invalidAddress);
     }
     final port = uri.hasPort ? uri.port : 8091;
     if (port < 1 || port > 65535) {
-      throw const FormatException('端口范围为 1–65535');
+      throw FormatException(strings.invalidPort);
     }
     return RobotEndpoint._(uri.host, port);
   }
@@ -334,13 +339,15 @@ class RobotException implements Exception {
   final int? statusCode;
   final ControlReply? reply;
 
-  String get label => switch (kind) {
-    RobotFailure.closed => '连接已关闭',
-    RobotFailure.timeout => '连接超时',
-    RobotFailure.unavailable => '机器人服务不可达',
-    RobotFailure.unauthorized => '机器人会话已过期',
-    RobotFailure.invalidResponse => '机器人响应格式不兼容',
-    RobotFailure.rejected => '机器人拒绝了请求',
+  String get label => localizedLabel(AppStrings.zh);
+
+  String localizedLabel(AppStrings strings) => switch (kind) {
+    RobotFailure.closed => strings.connectionClosed,
+    RobotFailure.timeout => strings.connectionTimeout,
+    RobotFailure.unavailable => strings.robotUnreachable,
+    RobotFailure.unauthorized => strings.sessionExpired,
+    RobotFailure.invalidResponse => strings.incompatibleResponse,
+    RobotFailure.rejected => strings.requestRejected,
   };
 
   @override

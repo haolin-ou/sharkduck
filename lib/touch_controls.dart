@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import 'app_strings.dart';
+
 class TouchStick extends StatefulWidget {
   const TouchStick({
     super.key,
@@ -48,7 +50,7 @@ class _TouchStickState extends State<TouchStick> {
 
   @override
   Widget build(BuildContext context) {
-    final cyan = Theme.of(context).colorScheme.primary;
+    final colors = Theme.of(context).colorScheme;
     return Column(
       children: [
         LayoutBuilder(
@@ -89,7 +91,8 @@ class _TouchStickState extends State<TouchStick> {
                       painter: _StickPainter(
                         displacement,
                         widget.enabled,
-                        cyan,
+                        pointer != null,
+                        colors,
                       ),
                     ),
                   ),
@@ -100,7 +103,12 @@ class _TouchStickState extends State<TouchStick> {
         ),
         Padding(
           padding: const EdgeInsets.only(top: 3),
-          child: Text(widget.label, textAlign: TextAlign.center),
+          child: Text(
+            widget.label,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: colors.onSurfaceVariant),
+          ),
         ),
       ],
     );
@@ -108,47 +116,66 @@ class _TouchStickState extends State<TouchStick> {
 }
 
 class _StickPainter extends CustomPainter {
-  const _StickPainter(this.displacement, this.enabled, this.cyan);
+  const _StickPainter(
+    this.displacement,
+    this.enabled,
+    this.pressed,
+    this.colors,
+  );
 
   final Offset displacement;
   final bool enabled;
-  final Color cyan;
+  final bool pressed;
+  final ColorScheme colors;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
     final radius = size.shortestSide * .46;
-    final paint = Paint()..color = const Color(0xff0b1827);
+    final tracking = enabled && pressed;
+    final paint = Paint()..color = colors.surfaceContainerLow;
     canvas.drawCircle(center, radius, paint);
-    paint.color = const Color(0xff315068);
-    paint.style = PaintingStyle.stroke;
-    paint.strokeWidth = 1.1;
+
+    paint.color = tracking ? colors.primaryContainer : colors.surfaceContainer;
+    canvas.drawCircle(center, radius * .70, paint);
+
+    paint
+      ..color = tracking ? colors.primary : colors.outlineVariant
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = tracking ? 1.4 : 1;
     canvas.drawCircle(center, radius, paint);
-    canvas.drawCircle(center, radius * .68, paint);
-    canvas.drawLine(
-      center - Offset(radius, 0),
-      center + Offset(radius, 0),
-      paint,
-    );
-    canvas.drawLine(
-      center - Offset(0, radius),
-      center + Offset(0, radius),
-      paint,
-    );
-    paint.style = PaintingStyle.fill;
-    paint.color = enabled ? cyan : const Color(0xff526e81);
-    canvas.drawCircle(
-      center + displacement * radius * .65,
-      radius * .25,
-      paint,
-    );
+
+    paint
+      ..color = colors.outlineVariant
+      ..strokeWidth = 1;
+    for (final axis in const [
+      Offset(1, 0),
+      Offset(-1, 0),
+      Offset(0, 1),
+      Offset(0, -1),
+    ]) {
+      canvas.drawLine(
+        center + axis * (radius * .76),
+        center + axis * (radius * .89),
+        paint,
+      );
+    }
+
+    final thumb = center + displacement * radius * .65;
+    paint
+      ..style = PaintingStyle.fill
+      ..color = enabled ? colors.primary : colors.outline;
+    canvas.drawCircle(thumb, radius * .25, paint);
+    paint.color = enabled ? colors.onPrimary : colors.surface;
+    canvas.drawCircle(thumb, radius * .065, paint);
   }
 
   @override
   bool shouldRepaint(covariant _StickPainter oldDelegate) =>
       displacement != oldDelegate.displacement ||
       enabled != oldDelegate.enabled ||
-      cyan != oldDelegate.cyan;
+      pressed != oldDelegate.pressed ||
+      colors != oldDelegate.colors;
 }
 
 class HoldSound extends StatefulWidget {
@@ -157,8 +184,10 @@ class HoldSound extends StatefulWidget {
     required this.enabled,
     required this.onChange,
     required this.onCancel,
+    this.strings = AppStrings.zh,
   });
   final bool enabled;
+  final AppStrings strings;
   final ValueChanged<bool> onChange;
   final VoidCallback onCancel;
 
@@ -185,7 +214,7 @@ class _HoldSoundState extends State<HoldSound> {
     return Semantics(
       button: true,
       enabled: widget.enabled,
-      label: '按住长叫',
+      label: widget.strings.holdLongQuack,
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (event) {
@@ -199,11 +228,10 @@ class _HoldSoundState extends State<HoldSound> {
           padding: const EdgeInsets.symmetric(horizontal: 15),
           constraints: const BoxConstraints(minHeight: 48),
           decoration: BoxDecoration(
-            color: activePointer == null ? null : colors.secondaryContainer,
-            border: Border.all(
-              color: widget.enabled ? colors.outline : colors.outlineVariant,
-            ),
-            borderRadius: BorderRadius.circular(28),
+            color: activePointer == null
+                ? colors.surfaceContainerLow
+                : colors.primaryContainer,
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -211,11 +239,11 @@ class _HoldSoundState extends State<HoldSound> {
               Icon(
                 Icons.record_voice_over_outlined,
                 size: 19,
-                color: widget.enabled ? colors.secondary : colors.outline,
+                color: widget.enabled ? colors.primary : colors.outline,
               ),
               const SizedBox(width: 6),
               Text(
-                '按住长叫',
+                widget.strings.holdLongQuack,
                 style: TextStyle(
                   color: widget.enabled ? colors.onSurface : colors.outline,
                 ),

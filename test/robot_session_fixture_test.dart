@@ -219,7 +219,7 @@ void main() {
       });
       await session.connect(fixture.endpoint);
       final output = session.sanitizedDiagnostics();
-      expect(output, contains('连接状态 connected'));
+      expect(output, contains('连接状态 已连接'));
       expect(output, contains('连接尝试 1'));
       expect(output, matches(RegExp(r'遥测接收 [1-9]\d*')));
       for (final secret in [

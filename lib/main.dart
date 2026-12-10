@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'app_strings.dart';
 import 'dashboard.dart';
+import 'dashboard_theme.dart';
 import 'discovery.dart';
 import 'robot_session.dart';
 import 'robot_video.dart';
@@ -13,41 +17,26 @@ class SharkDuckApp extends StatelessWidget {
     this.apiFactory,
     this.discovery,
     this.videoFactory,
+    this.language,
   });
   final RobotApiFactory? apiFactory;
   final DeviceDiscovery? discovery;
   final RobotVideo Function()? videoFactory;
+  final AppLanguage? language;
 
   @override
   Widget build(BuildContext context) {
-    const cyan = Color(0xff65daf4);
-    final scheme =
-        ColorScheme.fromSeed(
-          seedColor: cyan,
-          brightness: Brightness.dark,
-        ).copyWith(
-          primary: cyan,
-          onPrimary: const Color(0xff05232c),
-          secondary: const Color(0xffffae73),
-          surface: const Color(0xff101e2e),
-          onSurface: const Color(0xffe6f4fe),
-          outline: const Color(0xff486175),
-          error: const Color(0xffffa194),
-        );
+    final strings = AppStrings(language ?? AppLanguage.fromFlavor(appFlavor));
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'SharkDuck · 鲨鱼鸭',
-      theme: ThemeData(
-        colorScheme: scheme,
-        scaffoldBackgroundColor: const Color(0xff08121e),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xff0b1927),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-        ),
-      ),
+      title: strings.appTitle,
+      locale: Locale(strings.language.code),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: sharkDuckTheme(),
       home: Dashboard(
         apiFactory: apiFactory,
+        strings: strings,
         discovery: discovery ?? const AndroidDeviceDiscovery(),
         videoFactory: videoFactory,
       ),

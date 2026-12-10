@@ -2,17 +2,22 @@ part of 'dashboard.dart';
 
 extension _DashboardPanels on _DashboardState {
   Widget drive(bool wide) {
-    final panels = wide
-        ? Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(flex: 11, child: camera()),
-              const SizedBox(width: 12),
-              Expanded(flex: 10, child: controls()),
-            ],
-          )
-        : Column(children: [camera(), const SizedBox(height: 12), controls()]);
-    return Column(children: [connection(), const SizedBox(height: 12), panels]);
+    final cameraAndConnection = Column(
+      children: [connection(), const SizedBox(height: 8), camera()],
+    );
+    if (!wide) {
+      return Column(
+        children: [cameraAndConnection, const SizedBox(height: 8), controls()],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(flex: 4, child: cameraAndConnection),
+        const SizedBox(width: 12),
+        Expanded(flex: 6, child: controls()),
+      ],
+    );
   }
 
   Widget connection() {
@@ -20,41 +25,52 @@ extension _DashboardPanels on _DashboardState {
         session.state == RobotConnectionState.connecting ||
         session.state == RobotConnectionState.reconnecting;
     final label = switch (session.state) {
-      RobotConnectionState.disconnected => '连接鸭鸭',
-      RobotConnectionState.connecting => '正在连接',
+      RobotConnectionState.disconnected => strings.connectDuck,
+      RobotConnectionState.connecting => strings.connecting,
       RobotConnectionState.connected =>
-        session.status?.online == true ? '机器人在线' : 'Zero 已连接',
-      RobotConnectionState.reconnecting => '正在重新连接',
-      RobotConnectionState.suspended => '连接已暂停',
-      RobotConnectionState.failed => session.feedback ?? '连接失败',
+        session.status?.online == true
+            ? strings.robotOnline
+            : strings.zeroConnected,
+      RobotConnectionState.reconnecting => strings.reconnecting,
+      RobotConnectionState.suspended => strings.connectionPaused,
+      RobotConnectionState.failed =>
+        session.feedback ?? strings.connectionFailed,
     };
     return panel(
       label,
-      Icons.lan_outlined,
+      connected ? Icons.circle : Icons.lan_outlined,
+      compact: connected,
+      titleIconColor: session.status?.online == true
+          ? palette.primary
+          : palette.onSurfaceVariant,
       trailing: connected
-          ? OutlinedButton(
+          ? TextButton(
               onPressed: session.disconnect,
-              child: const Text('断开'),
+              child: Text(strings.disconnect),
             )
           : busy
           ? TextButton(
               onPressed: session.cancelConnect,
-              child: const Text('取消'),
+              child: Text(strings.cancel),
             )
           : null,
       body: connected
           ? Wrap(
-              spacing: 12,
-              runSpacing: 6,
+              spacing: 10,
+              runSpacing: 3,
               children: [
                 if (session.hello?.hostname != null)
-                  Text(session.hello!.hostname),
+                  Text(session.hello!.hostname, style: secondaryText),
                 if (session.endpoint != null)
-                  Text(
-                    session.endpoint.toString(),
-                    style: TextStyle(color: palette.primary),
+                  Text(session.endpoint.toString(), style: secondaryText),
+                Text(
+                  authorityText(),
+                  style: secondaryText?.copyWith(
+                    color: session.authority == ControlAuthority.physical
+                        ? palette.secondary
+                        : palette.primary,
                   ),
-                Text(authorityText()),
+                ),
               ],
             )
           : Column(
@@ -68,9 +84,9 @@ extension _DashboardPanels on _DashboardState {
                   textInputAction: TextInputAction.go,
                   keyboardType: TextInputType.url,
                   autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: '局域网 IP',
-                    hintText: '例如 192.168.1.86',
+                  decoration: InputDecoration(
+                    labelText: strings.lanAddress,
+                    hintText: strings.lanHint,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -81,16 +97,19 @@ extension _DashboardPanels on _DashboardState {
                     FilledButton.icon(
                       onPressed: busy ? null : connect,
                       icon: const Icon(Icons.link),
-                      label: const Text('连接'),
+                      label: Text(strings.connect),
                     ),
                     OutlinedButton.icon(
                       onPressed: busy ? null : scan,
                       icon: const Icon(Icons.bluetooth_searching),
-                      label: Text(scanning ? '取消搜索' : '搜索附近鸭鸭'),
+                      label: Text(
+                        scanning ? strings.cancelSearch : strings.searchNearby,
+                      ),
                     ),
                   ],
                 ),
-                if (busy || scanning)
+                if ((busy || scanning) &&
+                    !MediaQuery.disableAnimationsOf(context))
                   const Padding(
                     padding: EdgeInsets.only(top: 10),
                     child: LinearProgressIndicator(),
@@ -119,22 +138,50 @@ extension _DashboardPanels on _DashboardState {
     final phase = video.phase;
     final running = phase == VideoPhase.connecting || phase == VideoPhase.live;
     final label = switch (phase) {
-      VideoPhase.idle => '视频待机',
-      VideoPhase.connecting => '正在等待画面',
-      VideoPhase.live => '实时画面',
-      VideoPhase.failed => '视频已断开',
+      VideoPhase.idle => strings.videoIdle,
+      VideoPhase.connecting => strings.videoConnecting,
+      VideoPhase.live => strings.videoLive,
+      VideoPhase.failed => strings.videoDisconnected,
     };
+    if (!running) {
+      return panel(
+        strings.camera,
+        Icons.videocam_outlined,
+        compact: true,
+        trailing: TextButton.icon(
+          onPressed: connected ? videoToggle : null,
+          icon: const Icon(Icons.play_arrow_rounded, size: 19),
+          label: Text(
+            phase == VideoPhase.failed ? strings.retryVideo : strings.openVideo,
+          ),
+        ),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: secondaryText),
+            if (video.message case final message?)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  message,
+                  style: secondaryText?.copyWith(color: palette.error),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
     return panel(
-      '摄像头',
+      strings.camera,
       Icons.videocam_outlined,
       body: Column(
         children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(13),
+            borderRadius: BorderRadius.circular(12),
             child: AspectRatio(
               aspectRatio: 16 / 9,
               child: ColoredBox(
-                color: const Color(0xff081621),
+                color: dashboardBackground,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -144,13 +191,17 @@ extension _DashboardPanels on _DashboardState {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (phase == VideoPhase.connecting)
-                              const CircularProgressIndicator()
+                            if (!MediaQuery.disableAnimationsOf(context))
+                              const SizedBox.square(
+                                dimension: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
                             else
                               Icon(
                                 Icons.videocam_outlined,
-                                size: 32,
-                                color: palette.outline,
+                                color: palette.primary,
                               ),
                             const SizedBox(height: 8),
                             Text(label),
@@ -162,36 +213,19 @@ extension _DashboardPanels on _DashboardState {
               ),
             ),
           ),
-          if (video.message != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                video.message!,
-                style: TextStyle(color: palette.error),
-              ),
-            ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
-                child: OutlinedButton.icon(
+                child: TextButton.icon(
                   onPressed: connected ? videoToggle : null,
-                  icon: Icon(
-                    running ? Icons.videocam_off_outlined : Icons.play_arrow,
-                  ),
-                  label: Text(
-                    running
-                        ? '关闭视频'
-                        : phase == VideoPhase.failed
-                        ? '重试视频'
-                        : '打开视频',
-                  ),
+                  icon: const Icon(Icons.videocam_off_outlined, size: 19),
+                  label: Text(strings.closeVideo),
                 ),
               ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                tooltip: '旋转视频 90°',
-                onPressed: running ? video.rotate : null,
+              IconButton(
+                tooltip: strings.rotateVideo,
+                onPressed: video.rotate,
                 icon: const Icon(Icons.rotate_right),
               ),
             ],
@@ -217,22 +251,22 @@ extension _DashboardPanels on _DashboardState {
       status?.policyEnabled,
       status?.sitting,
     )) {
-      (true, 'off', _, _, _) => '舵机已卸力',
-      (true, 'on', true, true, false) => '站立控制就绪',
-      (true, 'on', true, false, false) => 'HOME 已确认',
-      (true, _, _, _, true) => '鸭鸭已坐下',
-      _ => '等待姿态回读',
+      (true, 'off', _, _, _) => strings.servosRelaxed,
+      (true, 'on', true, true, false) => strings.standingReady,
+      (true, 'on', true, false, false) => strings.homeConfirmed,
+      (true, _, _, _, true) => strings.robotSitting,
+      _ => strings.waitingForPose,
     };
     final reason = switch (session.authority) {
-      ControlAuthority.physical => '实体手柄已接管',
-      ControlAuthority.other => '另一会话正在控制',
+      ControlAuthority.physical => strings.gamepadTakeover,
+      ControlAuthority.other => strings.otherSession,
       ControlAuthority.unavailable
           when connected && !session.capabilities.timedInput =>
-        '连接了原版 V340。安装 Zero 适配后可操控。',
-      ControlAuthority.unavailable when connected => '等待最新设备状态',
-      ControlAuthority.unavailable => '连接鸭鸭后才能操控',
-      _ when !ready => '完成准备与站立后启用摇杆',
-      _ => head ? '左摇杆俯仰与转头' : '左摇杆平移 · 右摇杆转向',
+        strings.stockReadOnly,
+      ControlAuthority.unavailable when connected => strings.waitingForStatus,
+      ControlAuthority.unavailable => strings.connectToDrive,
+      _ when !ready => strings.prepareToDrive,
+      _ => head ? strings.headStickHint : strings.walkStickHint,
     };
     return Focus(
       focusNode: driveFocus,
@@ -241,8 +275,9 @@ extension _DashboardPanels on _DashboardState {
         if (!focused && held.isNotEmpty) stop();
       },
       child: panel(
-        '动作与摇杆',
+        strings.controls,
         Icons.gamepad_outlined,
+        prominent: true,
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -254,37 +289,39 @@ extension _DashboardPanels on _DashboardState {
                   onPressed: session.canPerform(RobotCommand.prepareHome)
                       ? () => runCommand(RobotCommand.prepareHome)
                       : null,
-                  child: const Text('上电准备'),
+                  child: Text(strings.powerOnPrep),
                 ),
                 FilledButton(
                   onPressed: session.canPerform(RobotCommand.stand)
                       ? () => runCommand(RobotCommand.stand)
                       : null,
-                  child: const Text('站立'),
+                  child: Text(strings.stand),
                 ),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
+                TextButton(
+                  style: TextButton.styleFrom(
                     foregroundColor: palette.secondary,
                   ),
                   onPressed: session.canPerform(RobotCommand.relax)
                       ? () => runCommand(RobotCommand.relax)
                       : null,
-                  child: const Text('卸力'),
+                  child: Text(strings.releaseTorque),
                 ),
-                OutlinedButton(
+                TextButton(
                   onPressed: session.canRunSkills && skill != null
                       ? () => session.playSkill(skill)
                       : null,
-                  child: Text(status?.sitting == true ? '起身' : '坐下'),
+                  child: Text(
+                    status?.sitting == true ? strings.rise : strings.sit,
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             Text(posture, style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text(reason, style: TextStyle(color: palette.onSurfaceVariant)),
+            Text(reason, style: secondaryText),
             if (session.feedback != null && connected) Text(session.feedback!),
             if (session.releaseConfirmation == ReleaseConfirmation.unknown)
-              const Text('输入已回中，设备释放回执待确认。'),
+              Text(strings.releasePending),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -292,7 +329,7 @@ extension _DashboardPanels on _DashboardState {
               children: [
                 for (final next in const [false, true])
                   ChoiceChip(
-                    label: Text(next ? '头部' : '行走'),
+                    label: Text(next ? strings.head : strings.walk),
                     selected: head == next,
                     onSelected: (_) {
                       stop();
@@ -308,7 +345,7 @@ extension _DashboardPanels on _DashboardState {
                 Expanded(
                   child: TouchStick(
                     key: ValueKey('left-$resetVersion'),
-                    label: head ? '俯仰 / 摇头' : '前后 / 平移',
+                    label: head ? strings.headPitchYaw : strings.forwardStrafe,
                     enabled: ready,
                     onUpdate: (value) {
                       if (currentInput != session.inputResetVersion) return;
@@ -323,7 +360,7 @@ extension _DashboardPanels on _DashboardState {
                 Expanded(
                   child: TouchStick(
                     key: ValueKey('right-$resetVersion'),
-                    label: head ? '颈部 / 侧倾' : '左转 / 右转',
+                    label: head ? strings.neckRoll : strings.turnLeftRight,
                     enabled: ready,
                     onUpdate: (value) {
                       if (currentInput != session.inputResetVersion) return;
@@ -341,16 +378,17 @@ extension _DashboardPanels on _DashboardState {
               spacing: 8,
               runSpacing: 8,
               children: [
-                OutlinedButton.icon(
+                TextButton.icon(
                   onPressed: ready
                       ? () => session.pulse(
                           InputFrame(rt: 1, mode: head ? 'head' : 'drive'),
                         )
                       : null,
                   icon: const Icon(Icons.volume_up_outlined),
-                  label: const Text('短叫'),
+                  label: Text(strings.shortQuack),
                 ),
                 HoldSound(
+                  strings: strings,
                   key: ValueKey('voice-$resetVersion'),
                   enabled: ready,
                   onChange: (active) {
@@ -366,9 +404,12 @@ extension _DashboardPanels on _DashboardState {
               (item) => item != 'sit_toggle' && item != 'sitstand',
             ))
               ExpansionTile(
+                expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
+                    ? AnimationStyle.noAnimation
+                    : null,
                 tilePadding: EdgeInsets.zero,
                 childrenPadding: const EdgeInsets.only(bottom: 8),
-                title: const Text('设备动作'),
+                title: Text(strings.deviceActions),
                 children: [
                   Wrap(
                     spacing: 6,
@@ -393,17 +434,24 @@ extension _DashboardPanels on _DashboardState {
     );
   }
 
-  String skillName(String id) =>
-      const {
-        'play_dead': '装死',
-        'ground_pick': '低头捡取',
-        'roulade': '前滚翻',
-        'kick_left': '左脚踢',
-        'kick_right': '右脚踢',
-        'roller_stand': '滑轮站立',
-        'getup': '起身动作',
-      }[id] ??
-      id;
+  String skillName(String id) => switch (id) {
+    'play_dead' => strings.playDead,
+    'ground_pick' => strings.groundPick,
+    'roulade' => strings.forwardRoll,
+    'kick_left' => strings.kickLeft,
+    'kick_right' => strings.kickRight,
+    'roller_stand' => strings.rollerStand,
+    'getup' => strings.getUp,
+    _ => id,
+  };
+
+  String stateLabel(String? value) => switch (value) {
+    'motion' => strings.motionMode,
+    'control' => strings.controlPhase,
+    'calibration' => strings.calibrationMode,
+    'maintenance' => strings.maintenanceMode,
+    _ => value ?? strings.unknown,
+  };
 
   Widget telemetry() {
     final data = session.status;
@@ -412,7 +460,7 @@ extension _DashboardPanels on _DashboardState {
     final body = switch (telemetryPage) {
       1 =>
         data == null || data.joints.isEmpty
-            ? const Text('当前设备未提供实测关节数据。')
+            ? Text(strings.noJointData)
             : Column(
                 children: [
                   for (final joint in data.joints)
@@ -420,54 +468,71 @@ extension _DashboardPanels on _DashboardState {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       title: Text(joint.name),
-                      subtitle: Text('关节 ${joint.id}'),
+                      subtitle: Text(strings.jointNumber(joint.id)),
                       trailing: Text(
-                        jointsFresh ? measure(joint.angleDegrees, '°') : '已过期',
+                        jointsFresh
+                            ? measure(joint.angleDegrees, '°')
+                            : strings.expired,
                       ),
                     ),
                 ],
               ),
       2 => grid({
-        '横滚': jointsFresh ? measure(data?.rollDegrees, '°') : '等待新样本',
-        '俯仰': jointsFresh ? measure(data?.pitchDegrees, '°') : '等待新样本',
-        '归位': jointsFresh ? boolLabel(data?.homed, '已归位', '未归位') : '未知',
-        '坐姿': jointsFresh ? boolLabel(data?.sitting, '坐姿', '非坐姿') : '未知',
-        '策略': jointsFresh ? boolLabel(data?.policyEnabled, '已启用', '停用') : '未知',
-        '扭矩': jointsFresh && data?.torqueState == 'on'
-            ? '使能'
+        strings.roll: jointsFresh
+            ? measure(data?.rollDegrees, '°')
+            : strings.waitingForSample,
+        strings.pitch: jointsFresh
+            ? measure(data?.pitchDegrees, '°')
+            : strings.waitingForSample,
+        strings.homePosition: jointsFresh
+            ? boolLabel(data?.homed, strings.homed, strings.notHomed)
+            : strings.unknown,
+        strings.sitting: jointsFresh
+            ? boolLabel(data?.sitting, strings.sitting, strings.notSitting)
+            : strings.unknown,
+        strings.policy: jointsFresh
+            ? boolLabel(data?.policyEnabled, strings.enabled, strings.disabled)
+            : strings.unknown,
+        strings.torque: jointsFresh && data?.torqueState == 'on'
+            ? strings.torqueOn
             : jointsFresh && data?.torqueState == 'off'
-            ? '卸力'
-            : '未知',
+            ? strings.torqueOff
+            : strings.unknown,
       }),
       _ => grid({
-        '电池': fresh && data?.servoSampleFresh == true
+        strings.battery: fresh && data?.servoSampleFresh == true
             ? measure(data?.batteryVolts, ' V')
-            : '未知',
-        '主控温度': fresh ? measure(data?.cpuTemperature, ' °C') : '未知',
-        '舵机最高温': fresh && data?.servoSampleFresh == true
+            : strings.unknown,
+        strings.boardTemp: fresh
+            ? measure(data?.cpuTemperature, ' °C')
+            : strings.unknown,
+        strings.maxServoTemp: fresh && data?.servoSampleFresh == true
             ? measure(data?.hottestServo, ' °C')
-            : '未知',
-        '舵机在线': fresh && data?.servoOnline != null && data?.servoTotal != null
+            : strings.unknown,
+        strings.servosOnline:
+            fresh && data?.servoOnline != null && data?.servoTotal != null
             ? '${data!.servoOnline} / ${data.servoTotal}'
-            : '未知',
-        'IMU': fresh ? boolLabel(data?.imuReady, '就绪', '未就绪') : '未知',
-        '设备状态': fresh
-            ? '${data?.mode ?? '未知'} · ${data?.phase ?? '未知'}'
-            : '等待新样本',
+            : strings.unknown,
+        'IMU': fresh
+            ? boolLabel(data?.imuReady, strings.ready, strings.notReady)
+            : strings.unknown,
+        strings.deviceState: fresh
+            ? '${stateLabel(data?.mode)} · ${stateLabel(data?.phase)}'
+            : strings.waitingForSample,
       }),
     };
     return panel(
-      '遥测',
+      strings.telemetry,
       Icons.monitor_heart_outlined,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SegmentedButton<int>(
             showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: 0, label: Text('运行')),
-              ButtonSegment(value: 1, label: Text('关节')),
-              ButtonSegment(value: 2, label: Text('姿态')),
+            segments: [
+              ButtonSegment(value: 0, label: Text(strings.operation)),
+              ButtonSegment(value: 1, label: Text(strings.joints)),
+              ButtonSegment(value: 2, label: Text(strings.pose)),
             ],
             selected: {telemetryPage},
             onSelectionChanged: (next) {
@@ -521,7 +586,7 @@ extension _DashboardPanels on _DashboardState {
   );
 
   Widget diagnostics() => panel(
-    '诊断',
+    strings.diagnostics,
     Icons.article_outlined,
     body: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -535,11 +600,11 @@ extension _DashboardPanels on _DashboardState {
             );
             if (mounted) {
               ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('已复制诊断摘要')));
+                  .showSnackBar(SnackBar(content: Text(strings.copiedSummary)));
             }
           },
           icon: const Icon(Icons.copy),
-          label: const Text('复制摘要'),
+          label: Text(strings.copySummary),
         ),
       ],
     ),
@@ -550,21 +615,27 @@ extension _DashboardPanels on _DashboardState {
     IconData icon, {
     Widget? trailing,
     required Widget body,
-  }) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: palette.surface,
-      borderRadius: BorderRadius.circular(18),
-      border: Border.all(color: const Color(0xff223b50)),
-    ),
+    bool compact = false,
+    bool prominent = false,
+    Color? titleIconColor,
+  }) => Material(
+    color: prominent ? palette.surface : palette.surfaceContainerLow,
+    borderRadius: BorderRadius.circular(16),
     child: Padding(
-      padding: const EdgeInsets.all(13),
+      padding: compact
+          ? const EdgeInsets.fromLTRB(12, 4, 8, 10)
+          : const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 20, color: palette.primary),
-              const SizedBox(width: 9),
+              Icon(
+                icon,
+                size: icon == Icons.circle ? 9 : 18,
+                color: titleIconColor ?? palette.primary,
+              ),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   title,
@@ -575,26 +646,24 @@ extension _DashboardPanels on _DashboardState {
               ?trailing,
             ],
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: compact ? 0 : 8),
           body,
         ],
       ),
     ),
   );
 
-  String authorityText() => switch (session.authority) {
-    ControlAuthority.available => '可领取控制',
-    ControlAuthority.local => '本机正在控制',
-    ControlAuthority.physical => '实体手柄优先',
-    ControlAuthority.other => '另一会话正在控制',
-    ControlAuthority.unavailable => '控制未就绪',
-  };
+  TextStyle? get secondaryText =>
+      Theme.of(context).textTheme.bodySmall
+          ?.copyWith(color: palette.onSurfaceVariant);
+
+  String authorityText() => session.authorityLabel;
 
   String measure(double? value, String unit) =>
-      value == null ? '未知' : value.toStringAsFixed(1) + unit;
+      value == null ? strings.unknown : value.toStringAsFixed(1) + unit;
 
   String boolLabel(bool? value, String yes, String no) => value == null
-      ? '未知'
+      ? strings.unknown
       : value
       ? yes
       : no;

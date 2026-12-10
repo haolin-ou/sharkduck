@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_strings.dart';
+import 'dashboard_theme.dart';
 import 'discovery.dart';
 import 'robot_api.dart';
 import 'robot_session.dart';
@@ -17,20 +19,27 @@ class Dashboard extends StatefulWidget {
     this.apiFactory,
     required this.discovery,
     this.videoFactory,
+    this.strings = AppStrings.zh,
   });
   final RobotApiFactory? apiFactory;
   final DeviceDiscovery discovery;
   final RobotVideo Function()? videoFactory;
+  final AppStrings strings;
 
   @override
   State<Dashboard> createState() => _DashboardState();
 }
 
 class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
-  late final session = RobotSession(apiFactory: widget.apiFactory);
-  late final video = widget.videoFactory?.call() ?? WebRtcRobotVideo();
+  AppStrings get strings => widget.strings;
+  late final session = RobotSession(
+    apiFactory: widget.apiFactory,
+    strings: strings,
+  );
+  late final video =
+      widget.videoFactory?.call() ?? WebRtcRobotVideo(strings: strings);
   final address = TextEditingController();
-  final driveFocus = FocusNode(debugLabel: '驾驶控制');
+  late final driveFocus = FocusNode(debugLabel: strings.driveFocus);
   final held = <LogicalKeyboardKey>{};
   final blocked = <LogicalKeyboardKey>{};
   int page = 0, telemetryPage = 0, resetVersion = 0, scanGeneration = 0;
@@ -41,6 +50,37 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   RobotEndpoint? videoEndpoint;
   ColorScheme get palette => Theme.of(context).colorScheme;
   bool get connected => session.state == RobotConnectionState.connected;
+  Rect? _windowGeometry;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _windowGeometry ??= _logicalWindowGeometry();
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final previous = _windowGeometry;
+    final current = _logicalWindowGeometry();
+    _windowGeometry = current;
+    if (previous != null && previous != current && connected) {
+      stop();
+    }
+  }
+
+  Rect _logicalWindowGeometry() {
+    final view = View.of(context);
+    // Bottom keyboard insets leave the joystick layout identity intact.
+    final padding = view.viewPadding;
+    final scale = view.devicePixelRatio;
+    return Rect.fromLTRB(
+      padding.left / scale,
+      padding.top / scale,
+      (view.physicalSize.width - padding.right) / scale,
+      (view.physicalSize.height - padding.bottom) / scale,
+    );
+  }
 
   @override
   void initState() {
@@ -119,7 +159,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   Future<void> connect([RobotEndpoint? selected]) async {
     RobotEndpoint target;
     try {
-      target = selected ?? RobotEndpoint.parse(address.text);
+      target = selected ?? RobotEndpoint.parse(address.text, strings: strings);
     } on FormatException catch (error) {
       setupMessage = error.message;
       refreshView();
@@ -147,13 +187,14 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       final result = await widget.discovery.scan();
       if (!mounted || generation != scanGeneration) return;
       candidates = result;
-      if (result.isEmpty) setupMessage = '附近暂无设备。也可以手动输入地址。';
+      if (result.isEmpty) setupMessage = strings.noNearbyDevice;
     } on PlatformException catch (error) {
       if (!mounted || generation != scanGeneration) return;
       setupMessage = switch (error.code) {
-        'permission' => '附近设备权限未授予。可手动输入地址。',
-        'disabled' => '请开启蓝牙，或手动输入地址。',
-        _ => '暂时无法搜索，可以手动输入地址。',
+        'permission' => strings.bluetoothPermissionDenied,
+        'disabled' => strings.bluetoothDisabled,
+        'busy' => strings.bluetoothBusy,
+        _ => strings.bluetoothUnavailable,
       };
     } finally {
       if (mounted && generation == scanGeneration) {
@@ -226,17 +267,20 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       stop();
       final confirmed = await showDialog<bool>(
         context: context,
+        animationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
         builder: (context) => AlertDialog(
-          title: const Text('卸力'),
-          content: const Text('舵机释放后鸭鸭可能倒下。扶稳机身，再确认卸力。'),
+          title: Text(strings.releaseTorque),
+          content: Text(strings.releaseWarning),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: Text(strings.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('确认卸力'),
+              child: Text(strings.confirmRelease),
             ),
           ],
         ),
@@ -265,89 +309,105 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 9, 12, 8),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(9),
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: palette.primary.withValues(alpha: .42),
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: dashboardSystemBars,
+    child: Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            masthead(),
+            navigation(),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, outer) => SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1120),
+                      child: switch (page) {
+                        1 => telemetry(),
+                        2 => diagnostics(),
+                        _ => drive(outer.maxWidth >= 620),
+                      },
                     ),
-                    color: const Color(0xff142c41),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(Icons.waves, color: palette.primary, size: 24),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'SharkDuck · 鲨鱼鸭',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                if (connected)
-                  TextButton.icon(
-                    onPressed: stop,
-                    style: TextButton.styleFrom(
-                      foregroundColor: palette.secondary,
-                    ),
-                    icon: const Icon(Icons.stop_circle_outlined),
-                    label: const Text('回中'),
-                  ),
-              ],
-            ),
-          ),
-          SegmentedButton<int>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(
-                value: 0,
-                label: Text('驾驶'),
-                icon: Icon(Icons.gamepad_outlined),
-              ),
-              ButtonSegment(
-                value: 1,
-                label: Text('遥测'),
-                icon: Icon(Icons.monitor_heart_outlined),
-              ),
-              ButtonSegment(
-                value: 2,
-                label: Text('诊断'),
-                icon: Icon(Icons.article_outlined),
-              ),
-            ],
-            selected: {page},
-            onSelectionChanged: (next) => selectPage(next.single),
-          ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, outer) => SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1120),
-                    child: switch (page) {
-                      1 => telemetry(),
-                      2 => diagnostics(),
-                      _ => drive(outer.maxWidth >= 790),
-                    },
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
+
+  Widget masthead() => Padding(
+    padding: const EdgeInsets.fromLTRB(13, 2, 10, 0),
+    child: Row(
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: palette.primaryContainer,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(7),
+            child: Icon(Icons.waves, color: palette.primary, size: 19),
+          ),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            strings.appTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+        ),
+        if (connected)
+          TextButton.icon(
+            onPressed: stop,
+            style: TextButton.styleFrom(foregroundColor: palette.secondary),
+            icon: const Icon(Icons.stop_circle_outlined, size: 19),
+            label: Text(strings.stopInput),
+          ),
+      ],
+    ),
+  );
+
+  Widget navigation() {
+    final labels = [strings.drive, strings.telemetry, strings.diagnostics];
+    return Padding(
+      padding: const EdgeInsets.only(left: 12, right: 12, top: 2),
+      child: Material(
+        color: palette.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(13),
+        child: Row(
+          children: [
+            for (var index = 0; index < labels.length; index++)
+              Expanded(
+                child: Semantics(
+                  selected: index == page,
+                  child: TextButton(
+                    onPressed: () => selectPage(index),
+                    style: TextButton.styleFrom(
+                      foregroundColor: index == page
+                          ? palette.primary
+                          : palette.onSurfaceVariant,
+                      backgroundColor: index == page
+                          ? palette.primaryContainer
+                          : Colors.transparent,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 7,
+                      ),
+                    ),
+                    child: Text(labels[index], textAlign: TextAlign.center),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

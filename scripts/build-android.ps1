@@ -1,5 +1,6 @@
 param(
     [ValidateSet('debug', 'release')][string]$Mode = 'debug',
+    [ValidateSet('zh', 'en')][string]$Language = 'zh',
     [string]$Toolchains = (Join-Path $PSScriptRoot '../../toolchains'),
     [string]$Jdk = $env:JAVA_HOME,
     [string[]]$Targets = @('android-arm64', 'android-x64')
@@ -48,9 +49,9 @@ $env:PATH = (Join-Path $env:JAVA_HOME 'bin') + ';' + (Join-Path $AndroidSdk 'pla
 Push-Location -LiteralPath $Project
 try {
     $TargetFlag = $Targets -join ','
-    & $Flutter build apk "--$Mode" --target-platform $TargetFlag
+    & $Flutter build apk "--$Mode" --flavor $Language --target-platform $TargetFlag
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    Get-FileHash -LiteralPath (Join-Path $Project "build/app/outputs/flutter-apk/app-$Mode.apk") -Algorithm SHA256
+    Get-FileHash -LiteralPath (Join-Path $Project "build/app/outputs/flutter-apk/app-$Language-$Mode.apk") -Algorithm SHA256
 } finally {
     Pop-Location
 }

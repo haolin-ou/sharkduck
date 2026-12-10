@@ -1,0 +1,67 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sharkduck/app_strings.dart';
+import 'package:sharkduck/robot_api.dart';
+
+void main() {
+  test('APK flavor selects the shipped edition with a Chinese fallback', () {
+    expect(AppLanguage.fromFlavor('zh'), AppLanguage.zh);
+    expect(AppLanguage.fromFlavor('en'), AppLanguage.en);
+    expect(AppLanguage.fromFlavor(null), AppLanguage.zh);
+    expect(AppLanguage.fromFlavor('unsupported'), AppLanguage.zh);
+  });
+
+  test(
+    'endpoint validation translates failures without changing the endpoint',
+    () {
+      const english = AppStrings(AppLanguage.en);
+      for (final (input, zh, en) in [
+        (
+          'public.example.com',
+          '请输入机器人局域网 IPv4 地址',
+          'Enter the robot’s LAN IPv4 address',
+        ),
+        ('192.168.1.50:0', '端口范围为 1–65535', 'Port must be between 1 and 65535'),
+      ]) {
+        expect(
+          () => RobotEndpoint.parse(input),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              zh,
+            ),
+          ),
+        );
+        expect(
+          () => RobotEndpoint.parse(input, strings: english),
+          throwsA(
+            isA<FormatException>().having(
+              (error) => error.message,
+              'message',
+              en,
+            ),
+          ),
+        );
+      }
+      const valid = '192.168.1.50:8091';
+      expect(
+        RobotEndpoint.parse(valid, strings: english),
+        RobotEndpoint.parse(valid),
+      );
+    },
+  );
+
+  test('all connection failure types have distinct localized labels', () {
+    const english = AppStrings(AppLanguage.en);
+    final labels = <String>{};
+    for (final failure in RobotFailure.values) {
+      final exception = RobotException(failure);
+      expect(exception.label, matches(RegExp(r'[\u4e00-\u9fff]')));
+      final translated = exception.localizedLabel(english);
+      expect(translated, isNotEmpty);
+      expect(translated, isNot(matches(RegExp(r'[\u4e00-\u9fff]'))));
+      labels.add(translated);
+    }
+    expect(labels, hasLength(RobotFailure.values.length));
+  });
+}
