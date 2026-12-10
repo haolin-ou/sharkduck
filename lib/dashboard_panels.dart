@@ -2,6 +2,12 @@ part of 'dashboard.dart';
 
 extension _DashboardPanels on _DashboardState {
   Widget drive(bool wide) {
+    if (!connected) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 820),
+        child: connection(wide: wide),
+      );
+    }
     final cameraAndConnection = Column(
       children: [connection(), const SizedBox(height: 8), camera()],
     );
@@ -20,10 +26,8 @@ extension _DashboardPanels on _DashboardState {
     );
   }
 
-  Widget connection() {
-    final busy =
-        session.state == RobotConnectionState.connecting ||
-        session.state == RobotConnectionState.reconnecting;
+  Widget connection({bool wide = false}) {
+    final failed = session.state == RobotConnectionState.failed;
     final label = switch (session.state) {
       RobotConnectionState.disconnected => strings.connectDuck,
       RobotConnectionState.connecting => strings.connecting,
@@ -48,7 +52,7 @@ extension _DashboardPanels on _DashboardState {
               onPressed: session.disconnect,
               child: Text(strings.disconnect),
             )
-          : busy
+          : connecting || failed
           ? TextButton(
               onPressed: session.cancelConnect,
               child: Text(strings.cancel),
@@ -73,66 +77,169 @@ extension _DashboardPanels on _DashboardState {
                 ),
               ],
             )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: address,
-                  key: const Key('robot-address'),
-                  enabled: !busy,
-                  onSubmitted: (_) => connect(),
-                  textInputAction: TextInputAction.go,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  decoration: InputDecoration(
-                    labelText: strings.lanAddress,
-                    hintText: strings.lanHint,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: busy ? null : connect,
-                      icon: const Icon(Icons.link),
-                      label: Text(strings.connect),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: busy ? null : scan,
-                      icon: const Icon(Icons.bluetooth_searching),
-                      label: Text(
-                        scanning ? strings.cancelSearch : strings.searchNearby,
-                      ),
-                    ),
-                  ],
-                ),
-                if ((busy || scanning) &&
-                    !MediaQuery.disableAnimationsOf(context))
-                  const Padding(
-                    padding: EdgeInsets.only(top: 10),
-                    child: LinearProgressIndicator(),
-                  ),
-                if (setupMessage != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(setupMessage!),
-                  ),
-                for (final candidate in candidates)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.bluetooth_connected),
-                    title: Text(candidate.host),
-                    trailing: const Icon(Icons.chevron_right),
-                    enabled: !busy,
-                    onTap: () => connect(candidate),
-                  ),
-              ],
-            ),
+          : setup(wide: wide, failed: failed),
     );
   }
+
+  Widget setup({required bool wide, required bool failed}) {
+    final nearby = nearbySetup();
+    final manual = manualSetup();
+    final networkHelp = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          strings.networkSetupTitle,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        Text(strings.networkSetupDetails, style: secondaryText),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (failed) ...[
+          Text(strings.connectionNextStep, style: secondaryText),
+          if (session.endpoint case final target?)
+            TextButton.icon(
+              key: const Key('retry-connection'),
+              onPressed: () => connect(target),
+              icon: const Icon(Icons.refresh),
+              label: Text(strings.retryConnection),
+            ),
+          const Divider(),
+        ],
+        if (connecting && !MediaQuery.disableAnimationsOf(context))
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: LinearProgressIndicator(),
+          ),
+        if (wide)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: nearby),
+              const SizedBox(width: 24),
+              Expanded(child: manual),
+            ],
+          )
+        else ...[
+          nearby,
+          const Divider(height: 24),
+          manual,
+        ],
+        const Divider(height: 24),
+        networkHelp,
+      ],
+    );
+  }
+
+  Widget nearbySetup() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(strings.nearbySetup, style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 4),
+      FilledButton.icon(
+        key: const Key('search-nearby'),
+        onPressed: connecting ? null : scan,
+        icon: Icon(scanning ? Icons.close : Icons.bluetooth_searching),
+        label: Text(scanning ? strings.cancelSearch : strings.searchNearby),
+      ),
+      if (scanning)
+        Semantics(
+          liveRegion: true,
+          child: Text(strings.bluetoothBusy, style: secondaryText),
+        ),
+      if (scanMessage != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Semantics(
+            liveRegion: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(scanMessage!, style: secondaryText),
+                if (scanNextStep case final next?)
+                  Text(next, style: secondaryText),
+              ],
+            ),
+          ),
+        ),
+      if (candidates.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        Text(strings.nearbyPickDevice, style: secondaryText),
+        for (final candidate in candidates)
+          ListTile(
+            key: ValueKey('nearby-device-$candidate'),
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.bluetooth_connected),
+            title: Text(candidate.host),
+            trailing: const Icon(Icons.chevron_right),
+            enabled: !connecting,
+            onTap: () => connect(candidate),
+          ),
+      ],
+      if (recentDevice case final device?) ...[
+        const SizedBox(height: 8),
+        Text(
+          strings.recentConnection,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        ListTile(
+          key: const Key('recent-device-connect'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.history),
+          title: Text(
+            device.nickname,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(device.endpoint.toString()),
+          enabled: !connecting,
+          onTap: connecting ? null : () => connect(device.endpoint),
+          trailing: IconButton(
+            key: const Key('recent-device-remove'),
+            tooltip: strings.removeRecent,
+            onPressed: connecting ? null : removeRecent,
+            icon: const Icon(Icons.close),
+          ),
+        ),
+      ],
+      if (recentMessage case final message?)
+        Text(message, style: secondaryText),
+    ],
+  );
+
+  Widget manualSetup() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(strings.manualSetup, style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 6),
+      TextField(
+        controller: address,
+        key: const Key('robot-address'),
+        enabled: !connecting,
+        onChanged: editAddress,
+        onSubmitted: (_) => connect(),
+        textInputAction: TextInputAction.go,
+        keyboardType: TextInputType.url,
+        autocorrect: false,
+        decoration: InputDecoration(
+          labelText: strings.lanAddress,
+          hintText: strings.lanHint,
+          errorText: setupMessage,
+          errorMaxLines: 3,
+        ),
+      ),
+      const SizedBox(height: 4),
+      FilledButton.tonalIcon(
+        key: const Key('manual-connect'),
+        onPressed: connecting || address.text.trim().isEmpty ? null : connect,
+        icon: const Icon(Icons.link),
+        label: Text(strings.connect),
+      ),
+      Text(strings.manualAddressHelp, style: secondaryText),
+    ],
+  );
 
   Widget camera() {
     final phase = video.phase;
@@ -257,13 +364,19 @@ extension _DashboardPanels on _DashboardState {
       (true, _, _, _, true) => strings.robotSitting,
       _ => strings.waitingForPose,
     };
+    final capabilityHint = switch (session.capabilityState) {
+      RobotCapabilityState.checking => strings.checkingCapabilities,
+      RobotCapabilityState.failed => strings.capabilitiesUnavailable,
+      RobotCapabilityState.missing => strings.stockReadOnly,
+      RobotCapabilityState.available when !session.capabilities.timedInput =>
+        strings.timedControlUnavailable,
+      _ => null,
+    };
     final reason = switch (session.authority) {
       ControlAuthority.physical => strings.gamepadTakeover,
       ControlAuthority.other => strings.otherSession,
-      ControlAuthority.unavailable
-          when connected && !session.capabilities.timedInput =>
-        strings.stockReadOnly,
-      ControlAuthority.unavailable when connected => strings.waitingForStatus,
+      ControlAuthority.unavailable when connected =>
+        capabilityHint ?? strings.waitingForStatus,
       ControlAuthority.unavailable => strings.connectToDrive,
       _ when !ready => strings.prepareToDrive,
       _ => head ? strings.headStickHint : strings.walkStickHint,
@@ -319,6 +432,15 @@ extension _DashboardPanels on _DashboardState {
             const SizedBox(height: 8),
             Text(posture, style: const TextStyle(fontWeight: FontWeight.w600)),
             Text(reason, style: secondaryText),
+            if (capabilityHint != null && capabilityHint != reason)
+              Text(capabilityHint, style: secondaryText),
+            if (session.capabilityState == RobotCapabilityState.failed)
+              TextButton.icon(
+                key: const Key('retry-capabilities'),
+                onPressed: session.retryCapabilities,
+                icon: const Icon(Icons.refresh),
+                label: Text(strings.retryCapabilities),
+              ),
             if (session.feedback != null && connected) Text(session.feedback!),
             if (session.releaseConfirmation == ReleaseConfirmation.unknown)
               Text(strings.releasePending),

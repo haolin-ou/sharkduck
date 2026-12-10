@@ -96,24 +96,35 @@ class RobotCapabilities {
     this.commands = const {},
     this.jointStatus = false,
     this.timedInput = false,
+    this.reported = false,
   });
 
   factory RobotCapabilities.fromJson(JsonMap data) {
-    if (data['version'] != 1) return const RobotCapabilities();
     final commands = data['commands'];
+    if (data['version'] != 1 ||
+        commands is! List ||
+        commands.any((command) => command is! String) ||
+        data['timed_input'] is! bool ||
+        data['joint_status'] is! bool) {
+      throw const RobotException(RobotFailure.invalidResponse);
+    }
     return RobotCapabilities(
       commands: Set.unmodifiable(
         RobotCommand.values.where(
-          (command) => commands is List && commands.contains(command.wireName),
+          (command) => commands.contains(command.wireName),
         ),
       ),
       jointStatus: data['joint_status'] == true,
       timedInput: data['timed_input'] == true,
+      reported: true,
     );
   }
 
   final Set<RobotCommand> commands;
-  final bool jointStatus, timedInput;
+  final bool jointStatus, timedInput, reported;
+
+  bool get adapterPresent =>
+      reported || timedInput || jointStatus || commands.isNotEmpty;
 }
 
 class JointReading {
@@ -405,8 +416,13 @@ class RobotApi {
     );
   }
 
-  Future<RobotStatus> readStatus() async =>
-      RobotStatus.fromJson(await _json('/api/mobile/status'));
+  Future<RobotStatus> readStatus() async {
+    final data = await _json('/api/mobile/status');
+    if (data['online'] is! bool) {
+      throw const RobotException(RobotFailure.invalidResponse);
+    }
+    return RobotStatus.fromJson(data);
+  }
 
   Stream<RobotStatus> watchStatus() async* {
     HttpClientRequest? request;

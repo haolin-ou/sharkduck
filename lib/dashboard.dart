@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'app_strings.dart';
 import 'dashboard_theme.dart';
 import 'discovery.dart';
+import 'recent_device.dart';
 import 'robot_api.dart';
 import 'robot_session.dart';
 import 'robot_video.dart';
@@ -18,11 +19,13 @@ class Dashboard extends StatefulWidget {
     super.key,
     this.apiFactory,
     required this.discovery,
+    this.recentDeviceStore = const AndroidRecentDeviceStore(),
     this.videoFactory,
     this.strings = AppStrings.zh,
   });
   final RobotApiFactory? apiFactory;
   final DeviceDiscovery discovery;
+  final RecentDeviceStore recentDeviceStore;
   final RobotVideo Function()? videoFactory;
   final AppStrings strings;
 
@@ -46,10 +49,17 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   bool scanning = false, head = false, longCall = false;
   Offset left = Offset.zero, right = Offset.zero;
   List<RobotEndpoint> candidates = const [];
-  String? setupMessage;
+  String? setupMessage, scanMessage, scanNextStep, recentMessage;
+  RecentDevice? recentDevice;
+  int _recentRevision = 0;
+  int? _lastVerifiedGeneration;
+  Future<void> _recentWrites = Future<void>.value();
   RobotEndpoint? videoEndpoint;
   ColorScheme get palette => Theme.of(context).colorScheme;
   bool get connected => session.state == RobotConnectionState.connected;
+  bool get connecting =>
+      session.state == RobotConnectionState.connecting ||
+      session.state == RobotConnectionState.reconnecting;
   Rect? _windowGeometry;
 
   @override
@@ -88,6 +98,65 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     session.addListener(_sessionChanged);
     video.addListener(refreshView);
+    unawaited(_loadRecent());
+  }
+
+  Future<void> _loadRecent() async {
+    final revision = _recentRevision;
+    try {
+      final loaded = await widget.recentDeviceStore.load();
+      if (!mounted || revision != _recentRevision) return;
+      recentDevice = loaded;
+    } catch (_) {
+      if (!mounted || revision != _recentRevision) return;
+      recentMessage = strings.recentStorageUnavailable;
+    }
+    refreshView();
+  }
+
+  void removeRecent() {
+    if (recentDevice?.endpoint == session.endpoint) _cancelFailedRetry();
+    _updateRecent(null);
+  }
+
+  void _updateRecent(RecentDevice? next) {
+    final revision = ++_recentRevision;
+    recentDevice = next;
+    recentMessage = null;
+    final store = widget.recentDeviceStore;
+    // Order native writes even if a save is still pending when Remove is tapped.
+    _recentWrites = _recentWrites.then((_) async {
+      try {
+        if (next == null) {
+          await store.clear();
+        } else {
+          await store.save(next);
+        }
+      } catch (_) {
+        if (!mounted || revision != _recentRevision) return;
+        recentMessage = strings.recentStorageUnavailable;
+        refreshView();
+      }
+    });
+    refreshView();
+  }
+
+  void _rememberVerifiedDevice() {
+    if (!session.hasVerifiedConnection ||
+        session.status?.online != true ||
+        _lastVerifiedGeneration == session.connectionGeneration) {
+      return;
+    }
+    final target = session.endpoint!;
+    final hostname = session.hello!.hostname.trim();
+    final nickname = hostname.isEmpty ? target.host : hostname;
+    _lastVerifiedGeneration = session.connectionGeneration;
+    if (recentDevice?.endpoint == target &&
+        recentDevice?.nickname == nickname &&
+        recentMessage == null) {
+      return;
+    }
+    _updateRecent(RecentDevice(endpoint: target, nickname: nickname));
   }
 
   void refreshView() {
@@ -96,6 +165,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
 
   void _sessionChanged() {
     if (!mounted) return;
+    _rememberVerifiedDevice();
     if (resetVersion != session.inputResetVersion) {
       resetVersion = session.inputResetVersion;
       clearLocal();
@@ -146,6 +216,9 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    if (scanning) {
+      unawaited(widget.discovery.cancel().catchError((Object _) {}));
+    }
     WidgetsBinding.instance.removeObserver(this);
     session.removeListener(_sessionChanged);
     video.removeListener(refreshView);
@@ -157,6 +230,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   Future<void> connect([RobotEndpoint? selected]) async {
+    if (connecting) return;
     RobotEndpoint target;
     try {
       target = selected ?? RobotEndpoint.parse(address.text, strings: strings);
@@ -168,34 +242,63 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     FocusScope.of(context).unfocus();
     stop();
     cancelScan();
-    setupMessage = null;
-    address.text = target.port == 8091 ? target.host : target.toString();
+    setupMessage = scanMessage = scanNextStep = null;
+    candidates = const [];
+    if (selected == null) {
+      address.text = target.port == 8091 ? target.host : target.toString();
+    }
     await session.connect(target);
   }
 
+  void editAddress(String _) {
+    _cancelFailedRetry();
+    setupMessage = null;
+    refreshView();
+  }
+
+  void _cancelFailedRetry() {
+    if (session.state == RobotConnectionState.failed) {
+      unawaited(session.cancelConnect());
+    }
+  }
+
   Future<void> scan() async {
+    if (connecting) return;
     if (scanning) {
       cancelScan();
       return;
     }
+    _cancelFailedRetry();
     final generation = ++scanGeneration;
     scanning = true;
-    setupMessage = null;
+    scanMessage = scanNextStep = null;
     candidates = const [];
     refreshView();
     try {
       final result = await widget.discovery.scan();
       if (!mounted || generation != scanGeneration) return;
       candidates = result;
-      if (result.isEmpty) setupMessage = strings.noNearbyDevice;
+      if (result.isEmpty) {
+        scanMessage = strings.noNearbyDevice;
+        scanNextStep = strings.noNearbyNextStep;
+      }
     } on PlatformException catch (error) {
       if (!mounted || generation != scanGeneration) return;
-      setupMessage = switch (error.code) {
-        'permission' => strings.bluetoothPermissionDenied,
-        'disabled' => strings.bluetoothDisabled,
-        'busy' => strings.bluetoothBusy,
-        _ => strings.bluetoothUnavailable,
+      final (message, nextStep) = switch (error.code) {
+        'permission' => (
+          strings.bluetoothPermissionDenied,
+          strings.bluetoothPermissionNextStep,
+        ),
+        'disabled' => (strings.bluetoothDisabled, strings.bluetoothNextStep),
+        'busy' => (strings.bluetoothBusy, strings.bluetoothBusyNextStep),
+        _ => (strings.bluetoothUnavailable, strings.bluetoothSearchNextStep),
       };
+      scanMessage = message;
+      scanNextStep = nextStep;
+    } catch (_) {
+      if (!mounted || generation != scanGeneration) return;
+      scanMessage = strings.bluetoothUnavailable;
+      scanNextStep = strings.bluetoothSearchNextStep;
     } finally {
       if (mounted && generation == scanGeneration) {
         scanning = false;

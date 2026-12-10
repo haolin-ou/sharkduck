@@ -7,6 +7,7 @@ import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -33,6 +34,41 @@ class MainActivity : FlutterActivity() {
                     "scan" -> requestScan(result)
                     "cancel" -> {
                         finishScan()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        val recentDevice = getSharedPreferences("recent_device", Context.MODE_PRIVATE)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "sharkduck/recent-device")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "load" -> {
+                        val address = recentDevice.getString("address", null)
+                        val nickname = recentDevice.getString("nickname", null)
+                        result.success(
+                            if (address != null && nickname != null) {
+                                mapOf("address" to address, "nickname" to nickname)
+                            } else null
+                        )
+                    }
+                    "save" -> {
+                        val address = call.argument<String>("address")
+                        val nickname = call.argument<String>("nickname")
+                        if (address.isNullOrBlank() || address.length > 21 ||
+                            nickname.isNullOrBlank() || nickname.length > 160
+                        ) {
+                            result.error("invalid_entry", null, null)
+                        } else {
+                            recentDevice.edit()
+                                .putString("address", address)
+                                .putString("nickname", nickname)
+                                .apply()
+                            result.success(null)
+                        }
+                    }
+                    "clear" -> {
+                        recentDevice.edit().remove("address").remove("nickname").apply()
                         result.success(null)
                     }
                     else -> result.notImplemented()

@@ -15,6 +15,8 @@ enum RobotConnectionState {
   failed,
 }
 
+enum RobotCapabilityState { idle, checking, available, missing, failed }
+
 enum ControlAuthority { unavailable, available, local, physical, other }
 
 enum CommandOutcome { accepted, rejected, unknown, unsupported }
@@ -42,6 +44,8 @@ class RobotSession extends ChangeNotifier {
   RobotHello? hello;
   RobotStatus? status;
   RobotCapabilities capabilities = const RobotCapabilities();
+  RobotCapabilityState capabilityState = RobotCapabilityState.idle;
+  int? _verifiedGeneration;
   List<String> skills = const [];
   String? feedback;
   int inputResetVersion = 0;
@@ -73,6 +77,9 @@ class RobotSession extends ChangeNotifier {
 
   bool get actionPending => _actionPending;
   int get connectionGeneration => _generation;
+  bool get hasVerifiedConnection =>
+      state == RobotConnectionState.connected &&
+      _verifiedGeneration == _generation;
 
   bool get jointTelemetryFresh {
     final sample = status;
@@ -169,6 +176,7 @@ class RobotSession extends ChangeNotifier {
     status = null;
     hello = null;
     capabilities = const RobotCapabilities();
+    capabilityState = RobotCapabilityState.idle;
     skills = const [];
     feedback = null;
     state = retry
@@ -184,6 +192,8 @@ class RobotSession extends ChangeNotifier {
       final snapshot = await api.readStatus();
       if (!_current(generation, api)) return;
       hello = identity;
+      _verifiedGeneration = generation;
+      capabilityState = RobotCapabilityState.checking;
       state = RobotConnectionState.connected;
       _retryCount = 0;
       _applyStatus(snapshot);
@@ -231,6 +241,7 @@ class RobotSession extends ChangeNotifier {
     status = null;
     hello = null;
     capabilities = const RobotCapabilities();
+    capabilityState = RobotCapabilityState.idle;
     skills = const [];
     feedback = null;
     state = next;
@@ -239,18 +250,38 @@ class RobotSession extends ChangeNotifier {
     api?.close();
   }
 
-  Future<void> _readExtras(int generation, RobotApi api) async {
+  Future<void> retryCapabilities() async {
+    final api = _api;
+    if (api == null ||
+        !hasVerifiedConnection ||
+        capabilityState != RobotCapabilityState.failed) {
+      return;
+    }
+    capabilityState = RobotCapabilityState.checking;
+    _notify();
+    await _readCapabilities(_generation, api);
+  }
+
+  Future<void> _readCapabilities(int generation, RobotApi api) async {
+    if (!_current(generation, api)) return;
     try {
       final supported = await api.readCapabilities();
       if (!_current(generation, api)) return;
       capabilities = supported;
-      _notify();
+      capabilityState = supported.adapterPresent
+          ? RobotCapabilityState.available
+          : RobotCapabilityState.missing;
     } catch (_) {
       if (!_current(generation, api)) return;
       capabilities = const RobotCapabilities();
-      feedback = strings.capabilitiesUnavailable;
-      _notify();
+      capabilityState = RobotCapabilityState.failed;
     }
+    _notify();
+  }
+
+  Future<void> _readExtras(int generation, RobotApi api) async {
+    await _readCapabilities(generation, api);
+    if (!_current(generation, api)) return;
     try {
       final available = await api.readSkills();
       if (!_current(generation, api)) return;
@@ -368,6 +399,7 @@ class RobotSession extends ChangeNotifier {
     final release = stopInput();
     unawaited(release.whenComplete(api.close));
     state = RobotConnectionState.failed;
+    capabilityState = RobotCapabilityState.idle;
     feedback = message;
     _sampleAt = null;
     _notify();

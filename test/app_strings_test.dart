@@ -51,6 +51,17 @@ void main() {
     },
   );
 
+  test('manual LAN input rejects credentials, query strings and paths', () {
+    for (final raw in [
+      'http://username:marker@192.168.1.50',
+      'http://192.168.1.50?session=marker',
+      'http://192.168.1.50/api/mobile/status',
+      'https://192.168.1.50',
+    ]) {
+      expect(() => RobotEndpoint.parse(raw), throwsFormatException);
+    }
+  });
+
   test('all connection failure types have distinct localized labels', () {
     const english = AppStrings(AppLanguage.en);
     final labels = <String>{};

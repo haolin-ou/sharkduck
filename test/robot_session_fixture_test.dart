@@ -7,6 +7,8 @@ import 'package:sharkduck/robot_session.dart';
 import 'support/running_fixture.dart';
 
 const _hello = '/api/mobile/hello';
+const _status = '/api/mobile/status';
+const _capabilities = '/api/mobile/sharkduck/capabilities';
 const _arm = '/api/mobile/sharkduck/arm';
 const _action = '/api/mobile/sharkduck/action';
 const _held = InputFrame(ly: 0.45);
@@ -66,10 +68,85 @@ void main() {
   });
 
   test(
+    'capability timeout or error can be retried within the verified session',
+    () async {
+      await fixture.scenario({
+        'extension': true,
+        'fault': {
+          'path': _capabilities,
+          'gate': 'initial-capability',
+          'code': 503,
+        },
+      });
+      await session.connect(fixture.endpoint);
+      await fixture.waitForRequest(_capabilities);
+      final generation = session.connectionGeneration;
+      expect(session.hasVerifiedConnection, isTrue);
+      expect(session.capabilityState, RobotCapabilityState.checking);
+      expect(session.canDrive, isFalse);
+
+      await fixture.scenario({'open_gate': 'initial-capability'});
+      await waitUntil(
+        () => session.capabilityState == RobotCapabilityState.failed,
+      );
+      expect(session.state, RobotConnectionState.connected);
+      expect(session.canDrive, isFalse);
+
+      await session.retryCapabilities();
+      expect(session.capabilityState, RobotCapabilityState.available);
+      expect(session.canDrive, isTrue);
+      expect(session.connectionGeneration, generation);
+      final requests =
+          (await fixture.observations())['requests'] as List<dynamic>;
+      expect(requests.where((path) => path == _hello), hasLength(1));
+      expect(requests.where((path) => path == _capabilities), hasLength(2));
+    },
+  );
+
+  test(
+    'a malformed capability reply is distinct from a missing adapter',
+    () async {
+      await fixture.scenario({
+        'extension': true,
+        'fault': {
+          'path': _capabilities,
+          'code': 200,
+          'body': {'version': 1, 'commands': [], 'timed_input': 'yes'},
+        },
+      });
+      await session.connect(fixture.endpoint);
+      await waitUntil(
+        () => session.capabilityState != RobotCapabilityState.checking,
+      );
+      expect(session.capabilityState, RobotCapabilityState.failed);
+      expect(session.hasVerifiedConnection, isTrue);
+      expect(session.canDrive, isFalse);
+    },
+  );
+
+  test('hello alone does not verify an invalid status response', () async {
+    await fixture.scenario({
+      'fault': {
+        'path': _status,
+        'code': 200,
+        'body': {'hostname': 'fake'},
+      },
+    });
+    await session.connect(fixture.endpoint);
+    expect(session.state, RobotConnectionState.failed);
+    expect(session.hasVerifiedConnection, isFalse);
+    expect(session.capabilityState, RobotCapabilityState.idle);
+    await session.disconnect();
+  });
+
+  test(
     'stock V340 remains read-only, including direct session input attempts',
     () async {
       await session.connect(fixture.endpoint);
-      await fixture.waitForRequest('/api/mobile/sharkduck/capabilities');
+      await waitUntil(
+        () => session.capabilityState == RobotCapabilityState.missing,
+      );
+      expect(session.hasVerifiedConnection, isTrue);
       expect(session.state, RobotConnectionState.connected);
       expect(session.authority, ControlAuthority.unavailable);
       session.setInput(_held);

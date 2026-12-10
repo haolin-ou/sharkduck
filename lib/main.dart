@@ -6,6 +6,7 @@ import 'app_strings.dart';
 import 'dashboard.dart';
 import 'dashboard_theme.dart';
 import 'discovery.dart';
+import 'recent_device.dart';
 import 'robot_session.dart';
 import 'robot_video.dart';
 
@@ -16,11 +17,13 @@ class SharkDuckApp extends StatelessWidget {
     super.key,
     this.apiFactory,
     this.discovery,
+    this.recentDeviceStore,
     this.videoFactory,
     this.language,
   });
   final RobotApiFactory? apiFactory;
   final DeviceDiscovery? discovery;
+  final RecentDeviceStore? recentDeviceStore;
   final RobotVideo Function()? videoFactory;
   final AppLanguage? language;
 
@@ -38,6 +41,8 @@ class SharkDuckApp extends StatelessWidget {
         apiFactory: apiFactory,
         strings: strings,
         discovery: discovery ?? const AndroidDeviceDiscovery(),
+        recentDeviceStore:
+            recentDeviceStore ?? const AndroidRecentDeviceStore(),
         videoFactory: videoFactory,
       ),
     );

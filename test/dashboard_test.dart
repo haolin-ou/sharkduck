@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sharkduck/app_strings.dart';
 import 'package:sharkduck/discovery.dart';
 import 'package:sharkduck/main.dart';
+import 'package:sharkduck/recent_device.dart';
 import 'package:sharkduck/robot_api.dart';
 import 'package:sharkduck/robot_video.dart';
 import 'package:sharkduck/touch_controls.dart';
@@ -429,7 +430,11 @@ class _Harness {
   final video = _TestVideo();
   final samples = StreamController<RobotStatus>.broadcast(sync: true);
   DeviceDiscovery discovery = const _NoNearbyRobots();
+  RecentDeviceStore? recentStore;
+  final connectedEndpoints = <RobotEndpoint>[];
   Future<RobotHello> Function()? connectRobot;
+  Future<RobotStatus> Function()? readRobotStatus;
+  Future<RobotCapabilities> Function()? readRobotCapabilities;
   RobotStatus status = _readyStatus();
   RobotCapabilities capabilities = const RobotCapabilities(
     commands: {
@@ -467,6 +472,7 @@ class _Harness {
           language: language,
           apiFactory: (endpoint) => _TestRobot(endpoint, this),
           discovery: discovery,
+          recentDeviceStore: recentStore,
           videoFactory: () => video,
         ),
       ),
@@ -479,8 +485,9 @@ class _Harness {
       find.byKey(const Key('robot-address')),
       '192.168.1.50',
     );
+    await tester.pump();
     final english = language == AppLanguage.en;
-    await _press(tester, english ? 'Connect' : '连接');
+    await _tapControl(tester, 'manual-connect');
     expect(find.text(english ? 'Robot online' : '机器人在线'), findsOneWidget);
   }
 
@@ -538,19 +545,26 @@ class _TestRobot implements RobotApi {
   @override
   Future<RobotHello> connect() async {
     harness.connections++;
+    harness.connectedEndpoints.add(endpoint);
     final connect = harness.connectRobot;
     if (connect != null) return connect();
     return _testHello;
   }
 
   @override
-  Future<RobotStatus> readStatus() async => harness.status;
+  Future<RobotStatus> readStatus() async {
+    final read = harness.readRobotStatus;
+    return read == null ? harness.status : await read();
+  }
 
   @override
   Stream<RobotStatus> watchStatus() => harness.samples.stream;
 
   @override
-  Future<RobotCapabilities> readCapabilities() async => harness.capabilities;
+  Future<RobotCapabilities> readCapabilities() async {
+    final read = harness.readRobotCapabilities;
+    return read == null ? harness.capabilities : await read();
+  }
 
   @override
   Future<List<String>> readSkills() async => harness.skills;
@@ -748,6 +762,268 @@ void _testLocales() {
     );
 
     testWidgets(
+      '${language.name} hotspot help separates app connection from first Wi-Fi setup on a small screen',
+      (tester) async {
+        final dispatcher = tester.binding.platformDispatcher;
+        dispatcher.textScaleFactorTestValue = 1.25;
+        addTearDown(dispatcher.clearTextScaleFactorTestValue);
+        final harness = _Harness(language: language);
+        const size = Size(360, 640);
+        await harness.open(tester, size);
+
+        final help = find.textContaining('http://10.42.0.1:8088');
+        expect(help, findsOneWidget);
+        final copy = tester.widget<Text>(help).data!;
+        final hotspot = label(
+          '如果鸭鸭开着自己的热点，先让手机连上。',
+          'If the duck’s own hotspot is on, join it.',
+        );
+        final service = label(
+          '已安装 V340 手机中控时',
+          'With the V340 mobile service installed',
+        );
+        final application = label(
+          '可在 App 手输默认 IP 10.42.0.1。',
+          'enter the default IP 10.42.0.1 in the app.',
+        );
+        final browser = label(
+          '首次设置 Wi-Fi 时，请在浏览器打开 http://10.42.0.1:8088。',
+          'For first-time Wi-Fi setup, open http://10.42.0.1:8088 in a browser.',
+        );
+        final clauses = [
+          hotspot,
+          service,
+          application,
+          browser,
+        ].map(copy.indexOf).toList();
+        expect(clauses.first, greaterThanOrEqualTo(0));
+        expect(clauses[1], greaterThan(clauses[0]));
+        expect(clauses[2], greaterThan(clauses[1]));
+        expect(clauses[3], greaterThan(clauses[2]));
+        expect(tester.widget<Text>(help).maxLines, isNull);
+        await tester.ensureVisible(help);
+        await tester.pumpAndSettle();
+        final viewport = Offset.zero & size;
+        final bounds = tester.getRect(help);
+        expect(viewport.contains(bounds.topLeft), isTrue);
+        expect(
+          viewport.contains(bounds.bottomRight - const Offset(1, 1)),
+          isTrue,
+        );
+        expect(harness.connections, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '${language.name} first launch finds devices and ignores a canceled scan result',
+      (tester) async {
+        final store = _RecentStore();
+        final firstScan = Completer<List<RobotEndpoint>>();
+        final secondScan = Completer<List<RobotEndpoint>>();
+        final discovery = _ScriptedDiscovery()..pending = firstScan.future;
+        final harness = _Harness(language: language)
+          ..recentStore = store
+          ..discovery = discovery;
+        await harness.open(tester, const Size(390, 740));
+
+        final search = find.byKey(const Key('search-nearby'));
+        expect(tester.widget(search), isA<FilledButton>());
+        expect(find.byKey(const Key('recent-device-connect')), findsNothing);
+        expect(find.byKey(const Key('robot-address')), findsOneWidget);
+        expect(harness.connections, 0);
+
+        await _tapControl(tester, 'search-nearby', settle: false);
+        await _press(tester, label('取消搜索', 'Cancel search'));
+        discovery.pending = secondScan.future;
+        await _tapControl(tester, 'search-nearby', settle: false);
+
+        final canceled = RobotEndpoint.parse('192.168.1.80');
+        final selected = RobotEndpoint.parse('192.168.1.61');
+        firstScan.complete([canceled]);
+        await tester.pump();
+        expect(find.byKey(ValueKey('nearby-device-$canceled')), findsNothing);
+        expect(harness.connections, 0);
+
+        secondScan.complete([selected]);
+        await tester.pumpAndSettle();
+        expect(find.byKey(ValueKey('nearby-device-$selected')), findsOneWidget);
+        expect(store.saves, isEmpty);
+        await _tapControl(tester, 'nearby-device-$selected');
+        expect(harness.connectedEndpoints, [selected]);
+        expect(store.saves.single.endpoint, selected);
+        expect(store.saves.single.nickname, 'fixture-duck');
+        _expectLanguage(tester, english);
+      },
+    );
+
+    testWidgets(
+      '${language.name} remembers the verified device across cold launches and can remove it',
+      (tester) async {
+        final store = _RecentStore();
+        final first = _Harness(language: language)..recentStore = store;
+        await first.open(tester, const Size(390, 740));
+        await first.connect(tester);
+        expect(store.loads, 1);
+        expect(store.value?.endpoint, RobotEndpoint.parse('192.168.1.50'));
+        expect(store.value?.nickname, 'fixture-duck');
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        final second = _Harness(language: language)..recentStore = store;
+        await second.open(tester, const Size(390, 740));
+        expect(store.loads, 2);
+        expect(second.connections, 0);
+        expect(find.text('fixture-duck'), findsWidgets);
+        await _tapControl(tester, 'recent-device-connect');
+        expect(second.connectedEndpoints, [
+          RobotEndpoint.parse('192.168.1.50'),
+        ]);
+        await _press(tester, label('断开', 'Disconnect'));
+        await _tapControl(tester, 'recent-device-remove');
+        expect(store.clears, 1);
+        expect(store.value, isNull);
+        expect(find.byKey(const Key('recent-device-connect')), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        final third = _Harness(language: language)..recentStore = store;
+        await third.open(tester, const Size(390, 740));
+        expect(store.loads, 3);
+        expect(find.byKey(const Key('recent-device-connect')), findsNothing);
+        expect(third.connections, 0);
+      },
+    );
+
+    testWidgets(
+      '${language.name} failed endpoint verification keeps the previous device until retry succeeds',
+      (tester) async {
+        final previous = RecentDevice(
+          endpoint: RobotEndpoint.parse('192.168.1.70'),
+          nickname: 'Last Duck',
+        );
+        final store = _RecentStore(previous);
+        final harness = _Harness(language: language)..recentStore = store;
+        final invalid = Completer<RobotStatus>();
+        harness.readRobotStatus = () async =>
+            harness.connections == 1 ? invalid.future : _readyStatus();
+        await harness.open(tester, const Size(390, 740));
+        await tester.enterText(
+          find.byKey(const Key('robot-address')),
+          '192.168.1.50',
+        );
+        await tester.pump();
+        await _tapControl(tester, 'manual-connect', settle: false);
+        expect(store.value, same(previous));
+        expect(store.saves, isEmpty);
+        invalid.completeError(
+          const RobotException(RobotFailure.invalidResponse),
+        );
+        await tester.pump();
+        expect(
+          find.text(AppStrings(language).connectionNextStep),
+          findsOneWidget,
+        );
+        expect(store.value, same(previous));
+        expect(store.saves, isEmpty);
+        await _tapControl(tester, 'retry-connection');
+        expect(
+          harness.connectedEndpoints,
+          List.filled(2, RobotEndpoint.parse('192.168.1.50')),
+        );
+        expect(
+          store.saves.single.endpoint,
+          RobotEndpoint.parse('192.168.1.50'),
+        );
+        expect(store.saves.single.nickname, 'fixture-duck');
+      },
+    );
+
+    testWidgets(
+      '${language.name} an offline Zero is remembered only after its robot comes online',
+      (tester) async {
+        final previous = RecentDevice(
+          endpoint: RobotEndpoint.parse('192.168.1.70'),
+          nickname: 'Last Duck',
+        );
+        final store = _RecentStore(previous);
+        final harness = _Harness(language: language)
+          ..recentStore = store
+          ..status = _readyStatus(online: false);
+        await harness.open(tester, const Size(390, 740));
+        await tester.enterText(
+          find.byKey(const Key('robot-address')),
+          '192.168.1.50',
+        );
+        await tester.pump();
+        await _tapControl(tester, 'manual-connect');
+        expect(find.text(label('Zero 已连接', 'Zero connected')), findsOneWidget);
+        expect(store.value, same(previous));
+        expect(store.saves, isEmpty);
+
+        harness.receive(_readyStatus());
+        await tester.pumpAndSettle();
+        expect(find.text(label('机器人在线', 'Robot online')), findsOneWidget);
+        expect(harness.connections, 1);
+        expect(
+          store.saves.single.endpoint,
+          RobotEndpoint.parse('192.168.1.50'),
+        );
+      },
+    );
+
+    testWidgets(
+      '${language.name} a recent-device storage failure does not gate connecting or control',
+      (tester) async {
+        final store = _RecentStore()
+          ..failLoad = true
+          ..failSave = true;
+        final harness = _Harness(language: language)..recentStore = store;
+        await harness.open(tester, const Size(390, 740));
+        expect(store.loads, 1);
+        await harness.connect(tester);
+        expect(store.saves, hasLength(1));
+        expect(store.value, isNull);
+        expect(
+          find.text(label('回中', 'Stop input')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '${language.name} only a missing capability response presents adapter install guidance',
+      (tester) async {
+        final harness = _Harness(language: language);
+        final pending = Completer<RobotCapabilities>();
+        int attempted = 0;
+        harness.readRobotCapabilities = () async {
+          return attempted++ == 0 ? pending.future : const RobotCapabilities();
+        };
+        await harness.open(tester, const Size(390, 740));
+        await harness.connect(tester);
+        final strings = AppStrings(language);
+        final unsupported = find.text(strings.stockReadOnly);
+        expect(find.text(strings.checkingCapabilities), findsOneWidget);
+        final retry = find.byKey(const Key('retry-capabilities'));
+        expect(unsupported, findsNothing);
+        expect(retry, findsNothing);
+        _expectLanguage(tester, english);
+
+        pending.completeError(const RobotException(RobotFailure.unavailable));
+        await tester.pumpAndSettle();
+        expect(find.text(strings.capabilitiesUnavailable), findsOneWidget);
+        expect(unsupported, findsNothing);
+        expect(retry, findsOneWidget);
+        _expectLanguage(tester, english);
+        await _tapControl(tester, 'retry-capabilities');
+        expect(harness.connections, 1);
+        expect(unsupported, findsOneWidget);
+        expect(retry, findsNothing);
+        _expectLanguage(tester, english);
+      },
+    );
+
+    testWidgets(
       '${language.name} setup errors stay reachable with a keyboard',
       (tester) async {
         final dispatcher = tester.binding.platformDispatcher;
@@ -791,27 +1067,32 @@ void _testLocales() {
         expect(find.text('192.168.1.61'), findsNothing);
         expect(discovery.cancels, 1);
         discovery.pending = null;
-        const errors = [
+        final strings = AppStrings(language);
+        final errors = [
           (
             'permission',
             '附近设备权限未授予。可手动输入地址。',
             'Bluetooth permission was denied. You can enter the address manually.',
+            strings.bluetoothPermissionNextStep,
           ),
           (
             'disabled',
             '请开启蓝牙，或手动输入地址。',
             'Turn on Bluetooth or enter the address manually.',
+            strings.bluetoothNextStep,
           ),
           (
             'unexpected',
             '暂时无法搜索，可以手动输入地址。',
             'Could not search nearby devices. You can enter the address manually.',
+            strings.bluetoothSearchNextStep,
           ),
         ];
-        for (final (code, zh, en) in errors) {
+        for (final (code, zh, en, nextStep) in errors) {
           discovery.error = PlatformException(code: code);
           await _press(tester, label('搜索附近鸭鸭', 'Search nearby'));
           expect(find.text(label(zh, en)), findsOneWidget);
+          expect(find.text(nextStep), findsOneWidget);
           _expectLanguage(tester, english);
         }
         discovery.error = null;
@@ -825,6 +1106,7 @@ void _testLocales() {
           ),
           findsOneWidget,
         );
+        expect(find.text(strings.noNearbyNextStep), findsOneWidget);
         expect(tester.takeException(), isNull);
         _expectLanguage(tester, english);
       },
@@ -835,7 +1117,8 @@ void _testLocales() {
       (tester) async {
         final first = Completer<RobotHello>();
         final resumed = Completer<RobotHello>();
-        final harness = _Harness(language: language);
+        final store = _RecentStore();
+        final harness = _Harness(language: language)..recentStore = store;
         harness.connectRobot = () async => switch (harness.connections) {
           1 => first.future,
           2 => throw const RobotException(RobotFailure.unauthorized),
@@ -847,12 +1130,12 @@ void _testLocales() {
           find.byKey(const Key('robot-address')),
           '192.168.1.50',
         );
-        await _press(tester, label('连接', 'Connect'), settle: false);
+        await tester.pump();
+        await _tapControl(tester, 'manual-connect', settle: false);
         expect(find.text(label('正在连接', 'Connecting')), findsOneWidget);
         _expectLanguage(tester, english);
         await _press(tester, label('取消', 'Cancel'));
-        first.complete(_testHello);
-        await tester.pumpAndSettle();
+        expect(store.saves, isEmpty);
         expect(
           find.text(label('连接鸭鸭', 'Connect to SharkDuck')),
           findsOneWidget,
@@ -868,6 +1151,16 @@ void _testLocales() {
         await tester.pump(const Duration(milliseconds: 700));
         await tester.pumpAndSettle();
         expect(find.text(label('机器人在线', 'Robot online')), findsOneWidget);
+        first.complete(
+          const RobotHello(
+            hostname: 'Stale duck',
+            version: '1.0.340',
+            setupHotspot: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Stale duck'), findsNothing);
+        expect(store.saves.single.nickname, 'fixture-duck');
 
         final (left, _) = await harness.pads(tester);
         final held = await tester.startGesture(left, pointer: 31);
@@ -1091,6 +1384,21 @@ void _testLocales() {
   }
 }
 
+Future<void> _tapControl(
+  WidgetTester tester,
+  String key, {
+  bool settle = true,
+}) async {
+  final control = find.byKey(Key(key));
+  await tester.ensureVisible(control);
+  await tester.tap(control.hitTestable());
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
+}
+
 Future<void> _press(
   WidgetTester tester,
   String text, {
@@ -1145,6 +1453,35 @@ const _testHello = RobotHello(
   version: '1.0.340',
   setupHotspot: false,
 );
+
+class _RecentStore implements RecentDeviceStore {
+  _RecentStore([this.value]);
+
+  RecentDevice? value;
+  final saves = <RecentDevice>[];
+  int loads = 0, clears = 0;
+  bool failLoad = false, failSave = false;
+
+  @override
+  Future<RecentDevice?> load() async {
+    loads++;
+    if (failLoad) throw StateError('load failed');
+    return value;
+  }
+
+  @override
+  Future<void> save(RecentDevice device) async {
+    saves.add(device);
+    if (failSave) throw StateError('save failed');
+    value = device;
+  }
+
+  @override
+  Future<void> clear() async {
+    clears++;
+    value = null;
+  }
+}
 
 class _ScriptedDiscovery implements DeviceDiscovery {
   PlatformException? error;

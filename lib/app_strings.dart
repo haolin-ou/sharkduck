@@ -39,6 +39,33 @@ class AppStrings {
   String get connect => _text('连接', 'Connect');
   String get cancelSearch => _text('取消搜索', 'Cancel search');
   String get searchNearby => _text('搜索附近鸭鸭', 'Search nearby');
+  String get nearbySetup => _text('附近连接', 'Nearby connection');
+  String get nearbyPickDevice =>
+      _text('点选地址，确认能连上鸭鸭。', 'Tap an address to connect.');
+  String get manualSetup => _text('手动输入 IP', 'Enter IP manually');
+  String get recentConnection => _text('最近连接', 'Last connected');
+  String get removeRecent => _text('移除最近设备', 'Remove recent device');
+  String get recentStorageUnavailable =>
+      _text('无法更新本机的最近设备记录。', 'Could not update recent devices on this phone.');
+  String get networkSetupTitle => _text('先连到同一网络', 'Join the same network');
+  String get networkSetupDetails => _text(
+    '让手机和鸭鸭连同一个 Wi-Fi，或让鸭鸭连手机热点。\n'
+        '如果鸭鸭开着自己的热点，先让手机连上。已安装 V340 手机中控时，可在 App 手输默认 IP 10.42.0.1。'
+        '首次设置 Wi-Fi 时，请在浏览器打开 http://10.42.0.1:8088。',
+    'Join the same Wi-Fi on both devices, or connect the duck to your phone’s hotspot.\n'
+        'If the duck’s own hotspot is on, join it. With the V340 mobile service installed, '
+        'enter the default IP 10.42.0.1 in the app. For first-time Wi-Fi setup, '
+        'open http://10.42.0.1:8088 in a browser.',
+  );
+  String get manualAddressHelp => _text(
+    '可在手机蓝牙设置里找 kissqy 后面的 IP，无需配对。',
+    'In your phone’s Bluetooth settings, look for the IP after kissqy. Pairing is unnecessary.',
+  );
+  String get retryConnection => _text('立即重试', 'Retry now');
+  String get connectionNextStep => _text(
+    '确认鸭鸭已开机、手机和鸭鸭在同一网络。若刚换过网络，重新搜索获取当前 IP。',
+    'Check that the duck is on and both devices are on the same network. Search again for its current IP if the network changed.',
+  );
   String get videoIdle => _text('视频待机', 'Video off');
   String get videoConnecting => _text('正在等待画面', 'Waiting for video');
   String get videoLive => _text('实时画面', 'Live video');
@@ -57,8 +84,8 @@ class AppStrings {
       _text('实体手柄已接管', 'Physical gamepad has control');
   String get otherSession => _text('另一会话正在控制', 'Another session has control');
   String get stockReadOnly => _text(
-    '连接了原版 V340。安装 Zero 适配后可操控。',
-    'Stock V340 connected. Install the Zero adapter to enable control.',
+    '未找到控制适配入口。安装设备对应的 Zero 适配后可操控。',
+    'Control adapter not found. Install the Zero adapter for this device to enable control.',
   );
   String get waitingForStatus =>
       _text('等待最新设备状态', 'Waiting for fresh device status');
@@ -154,6 +181,26 @@ class AppStrings {
     'Could not search nearby devices. You can enter the address manually.',
   );
   String get bluetoothBusy => _text('正在搜索附近设备', 'Searching nearby devices');
+  String get noNearbyNextStep => _text(
+    '确认鸭鸭已开机并连上 Wi-Fi 或热点。靠近鸭鸭后再搜一次。',
+    'Make sure the duck is on and has joined Wi-Fi or a hotspot. Move closer and search again.',
+  );
+  String get bluetoothPermissionNextStep => _text(
+    '在系统设置的 SharkDuck 应用权限中允许“附近设备”（旧版 Android 为“位置”），然后重试。',
+    'In Android settings, allow Nearby devices for SharkDuck (Location on older Android), then search again.',
+  );
+  String get bluetoothNextStep => _text(
+    '在系统快捷设置中开启蓝牙，再搜索附近鸭鸭。',
+    'Turn on Bluetooth in Android Quick Settings, then search again.',
+  );
+  String get bluetoothBusyNextStep => _text(
+    '先完成系统权限提示，再重试搜索。',
+    'Finish the Android permission prompt, then search again.',
+  );
+  String get bluetoothSearchNextStep => _text(
+    '可稍后再搜索，或在系统蓝牙设置里查找鸭鸭的 IP。',
+    'Try again later, or look up the duck’s IP in Android Bluetooth settings.',
+  );
   String get releaseWarning => _text(
     '舵机释放后鸭鸭可能倒下。扶稳机身，再确认卸力。',
     'Servos may go limp and the robot may fall. Support it before confirming.',
@@ -161,8 +208,17 @@ class AppStrings {
   String get confirmRelease => _text('确认卸力', 'Confirm release');
   String get stopInput => _text('回中', 'Stop input');
   String get drive => _text('驾驶', 'Drive');
-  String get capabilitiesUnavailable =>
-      _text('设备能力暂不可用', 'Device capabilities are temporarily unavailable');
+  String get checkingCapabilities =>
+      _text('正在检查设备控制能力', 'Checking device control support');
+  String get capabilitiesUnavailable => _text(
+    '暂时无法确认设备的控制能力。检查连接后重试。',
+    'Could not verify control support. Check the connection and try again.',
+  );
+  String get retryCapabilities => _text('重新检查控制能力', 'Check control again');
+  String get timedControlUnavailable => _text(
+    '已识别适配，但设备当前未提供遥控。',
+    'Adapter detected. The device does not currently offer remote control.',
+  );
   String get telemetryLost => _text('遥测已失联', 'Telemetry connection lost');
   String get robotUnreachable => _text('机器人服务不可达', 'Could not reach the robot');
   String get inputStopped =>
