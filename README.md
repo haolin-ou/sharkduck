@@ -8,11 +8,11 @@ An Android control app for Microduck robots. SharkDuck supports the R3 Zero runn
 
 Added an English interface alongside the Chinese version and refined the cockpit layout and controls.
 
-- [Chinese Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.0-bilingual/SharkDuck-zh-debug.apk)
-- [English Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.0-bilingual/SharkDuck-en-debug.apk)
+- [Chinese Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.0-bilingual/SharkDuck-zh-release.apk)
+- [English Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.0-bilingual/SharkDuck-en-release.apk)
 - [SHA-256 checksums](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.0-bilingual/SHA256SUMS)
 
-These are debug builds. The two editions can be installed side by side. Each opens in its own language regardless of Android's system language.
+These optimized APKs are signed with a development key. The two editions can be installed side by side. Each opens in its own language regardless of Android's system language.
 
 ## Build the Android app
 
@@ -20,11 +20,11 @@ Install Flutter 3.47.7, Java 17, Android SDK platforms 35 and 36, Android Build 
 
 ```sh
 flutter pub get
-flutter build apk --debug --flavor zh --target-platform android-arm64,android-x64
-flutter build apk --debug --flavor en --target-platform android-arm64,android-x64
+flutter build apk --release --flavor zh --target-platform android-arm64,android-x64
+flutter build apk --release --flavor en --target-platform android-arm64,android-x64
 ```
 
-The APKs are available under `build/app/outputs/flutter-apk/` as `app-zh-debug.apk` and `app-en-debug.apk`. The default build flavor is `zh`.
+The APKs are available under `build/app/outputs/flutter-apk/` as `app-zh-release.apk` and `app-en-release.apk`. The default build flavor is `zh`.
 
 ## Connect to your robot
 
