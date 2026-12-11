@@ -6,18 +6,19 @@ SharkDuck is an Android app for Microduck robots. It connects over the local net
 
 | Microduck software | Direct connection | On-screen controls |
 | --- | --- | --- |
-| kissqy V164 / control.40 / API 40 | Video and read-only telemetry through the robot's built-in services | The [API 40 control bridge](zero/control40/README.md) is included for evaluation. Deployment and physical control are pending on-robot validation. |
+| kissqy V164 / control.40 / API 40 | Video and read-only telemetry through the robot's built-in services | The [API 40 control bridge](zero/control40/README.md) is included for evaluation. On-robot deployment and physical control validation are pending. |
 | kissqy V340 / control.128 / R3 | Video and telemetry through the V340 mobile service | Install the V340 extension below. |
 
 ## Download
 
-[SharkDuck v0.1.2](https://github.com/haolin-ou/sharkduck/releases/tag/v0.1.2) is a prerelease.
+[SharkDuck v0.1.3](https://github.com/haolin-ou/sharkduck/releases/tag/v0.1.3) includes one Android APK with Chinese and English.
 
-- [Chinese Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.2/SharkDuck-zh-release.apk)
-- [English Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.2/SharkDuck-en-release.apk)
-- [SHA-256 checksums](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.2/SHA256SUMS)
+- [Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.3/SharkDuck-release.apk)
+- [SHA-256 checksums](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.3/SHA256SUMS)
 
-The APKs use a development signing key and support arm64-v8a and x86_64. The editions install side by side and use their own display language.
+Open **Settings → App language** and choose **Follow system**, **简体中文**, or **English**. Your choice takes effect immediately and is saved across restarts. Follow system uses Simplified Chinese when Android's language is Chinese and English for other system languages.
+
+The APK supports arm64-v8a and x86_64 and uses a development signing key. It updates the original Chinese edition when signed with the same key. Android manages the previous standalone English edition separately.
 
 ## Connect to your robot
 
@@ -32,19 +33,18 @@ API 40 can connect directly to the robot's built-in service and supports nearby 
 Install Flutter 3.47.7, Java 17, Android SDK platforms 35 and 36, Android Build Tools 36, CMake 3.22.1, and NDK 28.2.13676358. Run these commands from the repository root.
 
     flutter pub get
-    flutter build apk --release --flavor zh --target-platform android-arm64,android-x64
-    flutter build apk --release --flavor en --target-platform android-arm64,android-x64
+    flutter build apk --release --target-platform android-arm64,android-x64
 
-The APKs are available under build/app/outputs/flutter-apk/ as app-zh-release.apk and app-en-release.apk. The default flavor is zh.
+The APK is available at `build/app/outputs/flutter-apk/app-release.apk`.
 
 ## Install the V340 Zero extension
 
-Copy zero/install.py, zero/sharkduck_extension.py, and zero/sharkduck_timed_input.py into the same directory on the Zero. Make sure the robot is stationary and nobody is operating it before running these commands from that directory.
+Copy `zero/install.py`, `zero/sharkduck_extension.py`, and `zero/sharkduck_timed_input.py` into the same directory on the Zero. Make sure the robot is stationary and nobody is operating it before running these commands from that directory.
 
     python3 -B install.py --check /opt/microduck-mobile/current
     sudo python3 -B install.py --install
 
-To restore the original V340 mobile control service, run:
+To restore the original V340 mobile control service, run the rollback command.
 
     sudo python3 -B install.py --rollback
 

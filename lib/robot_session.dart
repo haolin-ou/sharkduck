@@ -34,7 +34,7 @@ class RobotSession extends ChangeNotifier {
     this.telemetryTimeout = const Duration(seconds: 3),
   }) : _apiFactory = apiFactory ?? AdaptiveRobotApi.new;
 
-  final AppStrings strings;
+  AppStrings strings;
   final RobotApiFactory _apiFactory;
   final Duration inputInterval, telemetryTimeout;
   final Stopwatch _clock = Stopwatch()..start();
@@ -48,7 +48,8 @@ class RobotSession extends ChangeNotifier {
   RobotCapabilityState capabilityState = RobotCapabilityState.idle;
   int? _verifiedGeneration;
   List<String> skills = const [];
-  String? feedback;
+  LocalizedAppMessage? _feedback;
+  String? get feedback => _feedback?.call(strings);
   int inputResetVersion = 0;
   ReleaseConfirmation releaseConfirmation = ReleaseConfirmation.idle;
   int _connectionAttempts = 0,
@@ -183,7 +184,7 @@ class RobotSession extends ChangeNotifier {
     capabilities = const RobotCapabilities();
     capabilityState = RobotCapabilityState.idle;
     skills = const [];
-    feedback = null;
+    _feedback = null;
     state = retry
         ? RobotConnectionState.reconnecting
         : RobotConnectionState.connecting;
@@ -248,7 +249,7 @@ class RobotSession extends ChangeNotifier {
     capabilities = const RobotCapabilities();
     capabilityState = RobotCapabilityState.idle;
     skills = const [];
-    feedback = null;
+    _feedback = null;
     state = next;
     _notify();
     await release;
@@ -318,7 +319,7 @@ class RobotSession extends ChangeNotifier {
   Future<void> _poll(int generation, RobotApi api) async {
     if (!_current(generation, api)) return;
     if (!telemetryFresh) {
-      _loseConnection(generation, api, strings.telemetryLost);
+      _loseConnection(generation, api, (strings) => strings.telemetryLost);
       return;
     }
     if (_polling) return;
@@ -335,11 +336,11 @@ class RobotSession extends ChangeNotifier {
     } on RobotException catch (error) {
       if (_current(generation, api) &&
           (error.kind == RobotFailure.unauthorized || !telemetryFresh)) {
-        _loseConnection(generation, api, error.localizedLabel(strings));
+        _loseConnection(generation, api, _failureLabel(error));
       }
     } catch (_) {
       if (_current(generation, api) && !telemetryFresh) {
-        _loseConnection(generation, api, strings.robotUnreachable);
+        _loseConnection(generation, api, (strings) => strings.robotUnreachable);
       }
     } finally {
       if (_current(generation, api)) _polling = false;
@@ -396,7 +397,11 @@ class RobotSession extends ChangeNotifier {
     _notify();
   }
 
-  void _loseConnection(int generation, RobotApi api, String message) {
+  void _loseConnection(
+    int generation,
+    RobotApi api,
+    LocalizedAppMessage message,
+  ) {
     if (!_current(generation, api)) return;
     ++_generation;
     _api = null;
@@ -405,7 +410,7 @@ class RobotSession extends ChangeNotifier {
     unawaited(release.whenComplete(api.close));
     state = RobotConnectionState.failed;
     capabilityState = RobotCapabilityState.idle;
-    feedback = message;
+    _feedback = message;
     _sampleAt = null;
     _notify();
 
@@ -518,7 +523,7 @@ class RobotSession extends ChangeNotifier {
 
   Future<void> _rejectInput(_Gesture gesture) async {
     if (_gesture != gesture) return;
-    feedback = strings.inputStopped;
+    _feedback = (strings) => strings.inputStopped;
     await stopInput();
   }
 
@@ -679,7 +684,7 @@ class RobotSession extends ChangeNotifier {
       if (submitted) outcome = CommandOutcome.unknown;
     } finally {
       if (_gesture == gesture) {
-        feedback = switch (outcome) {
+        _feedback = (strings) => switch (outcome) {
           CommandOutcome.accepted => strings.commandAccepted,
           CommandOutcome.unknown => strings.commandUnknown,
           _ => strings.commandUnconfirmed,
@@ -748,9 +753,9 @@ class RobotSession extends ChangeNotifier {
     '${strings.unconfirmedReleases} $_releaseFailures',
   ].join('\n');
 
-  String _failureLabel(Object error) => error is RobotException
-      ? error.localizedLabel(strings)
-      : strings.robotUnreachable;
+  LocalizedAppMessage _failureLabel(Object error) => error is RobotException
+      ? RobotException(error.kind).localizedLabel
+      : (strings) => strings.robotUnreachable;
 
   void _notify() {
     if (!_disposed) notifyListeners();

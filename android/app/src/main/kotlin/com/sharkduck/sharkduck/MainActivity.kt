@@ -15,6 +15,7 @@ import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 
 class MainActivity : FlutterActivity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -38,6 +39,29 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        val messenger = engine.dartExecutor.binaryMessenger
+        val settings = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        MethodChannel(
+            messenger,
+            "sharkduck/settings",
+            StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue(),
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "loadLanguage" -> result.success(settings.getString("language", null))
+                "saveLanguage" -> {
+                    val language = call.arguments as? String
+                    if (language != "system" && language != "zh" && language != "en") {
+                        result.error("invalid_language", null, null)
+                    } else if (settings.edit().putString("language", language).commit()) {
+                        result.success(null)
+                    } else {
+                        result.error("save_failed", null, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         val recentDevice = getSharedPreferences("recent_device", Context.MODE_PRIVATE)
         MethodChannel(engine.dartExecutor.binaryMessenger, "sharkduck/recent-device")
             .setMethodCallHandler { call, result ->

@@ -25,11 +25,11 @@ class RobotEndpoint {
         uri.hasQuery ||
         uri.hasFragment ||
         !isLanAddress(uri.host)) {
-      throw FormatException(strings.invalidAddress);
+      throw RobotAddressException((strings) => strings.invalidAddress, strings);
     }
     final port = uri.hasPort ? uri.port : 8091;
     if (port < 1 || port > 65535) {
-      throw FormatException(strings.invalidPort);
+      throw RobotAddressException((strings) => strings.invalidPort, strings);
     }
     return RobotEndpoint._(uri.host, port);
   }
@@ -68,6 +68,13 @@ class RobotEndpoint {
 
   @override
   int get hashCode => Object.hash(host, port);
+}
+
+class RobotAddressException extends FormatException {
+  RobotAddressException(this.describe, AppStrings strings)
+    : super(describe(strings));
+
+  final LocalizedAppMessage describe;
 }
 
 enum RobotProtocol { mobileV340, api40, api40Bridge }

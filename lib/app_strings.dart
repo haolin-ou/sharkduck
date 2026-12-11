@@ -1,4 +1,4 @@
-/// The selected app edition, independent of the phone's language.
+/// Languages supported by the app.
 enum AppLanguage {
   zh('zh'),
   en('en');
@@ -6,15 +6,18 @@ enum AppLanguage {
   const AppLanguage(this.code);
   final String code;
 
-  static AppLanguage fromFlavor(String? flavor) =>
-      flavor == 'en' ? AppLanguage.en : AppLanguage.zh;
+  static AppLanguage fromSystemLanguage(String languageCode) =>
+      languageCode.toLowerCase() == 'zh' ? AppLanguage.zh : AppLanguage.en;
 }
+
+typedef LocalizedAppMessage = String Function(AppStrings strings);
 
 /// Presentation strings shared by the dashboard and its controllers.
 class AppStrings {
   const AppStrings(this.language);
 
   static const zh = AppStrings(AppLanguage.zh);
+  static const en = AppStrings(AppLanguage.en);
 
   final AppLanguage language;
 
@@ -23,6 +26,11 @@ class AppStrings {
   String jointNumber(int id) => _text('关节 $id', 'Joint $id');
 
   String get appTitle => _text('SharkDuck · 鲨鱼鸭', 'SharkDuck');
+  String get settings => _text('设置', 'Settings');
+  String get languageSetting => _text('应用语言', 'App language');
+  String get followSystem => _text('跟随系统', 'Follow system');
+  String get languageSaveFailed =>
+      _text('无法保存语言设置，请重试。', 'Could not save the language setting. Try again.');
   String get connectDuck => _text('连接鸭鸭', 'Connect to SharkDuck');
   String get disconnected => _text('未连接', 'Disconnected');
   String get connected => _text('已连接', 'Connected');

@@ -398,7 +398,7 @@ extension _DashboardPanels on _DashboardState {
       focusNode: driveFocus,
       onKeyEvent: driveKey,
       onFocusChange: (focused) {
-        if (!focused && held.isNotEmpty) stop();
+        if (!focused && !session.actionPending) stop();
       },
       child: panel(
         strings.controls,
@@ -528,6 +528,7 @@ extension _DashboardPanels on _DashboardState {
                   enabled: ready,
                   onChange: (active) {
                     if (currentInput != session.inputResetVersion) return;
+                    if (active) driveFocus.requestFocus();
                     longCall = active;
                     input();
                   },

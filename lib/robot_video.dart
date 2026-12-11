@@ -26,10 +26,10 @@ abstract class RobotVideo extends ChangeNotifier {
 class WebRtcRobotVideo extends RobotVideo {
   WebRtcRobotVideo({this.strings = AppStrings.zh});
 
-  final AppStrings strings;
+  AppStrings strings;
   _VideoAttempt? _attempt;
   VideoPhase _phase = VideoPhase.idle;
-  String? _message;
+  LocalizedAppMessage? _message;
   int _rotation = 0, _manualRotation = 0;
   int? _width, _height;
   bool _disposed = false;
@@ -37,7 +37,7 @@ class WebRtcRobotVideo extends RobotVideo {
   @override
   VideoPhase get phase => _phase;
   @override
-  String? get message => _message;
+  String? get message => _message?.call(strings);
   @override
   int get quarterTurns => (_rotation + _manualRotation) % 4;
   @override
@@ -61,7 +61,7 @@ class WebRtcRobotVideo extends RobotVideo {
 
     next.timeout = Timer(
       const Duration(seconds: 18),
-      () => _fail(next, strings.videoTimeout),
+      () => _fail(next, (strings) => strings.videoTimeout),
     );
     try {
       await next.renderer.initialize();
@@ -77,13 +77,16 @@ class WebRtcRobotVideo extends RobotVideo {
         return;
       }
       final link = LanWebRtc(
-        onFailure: (failure) => _fail(next, switch (failure) {
-          LanPeerFailure.negotiation => strings.videoNegotiationFailed,
-          LanPeerFailure.disconnected => strings.videoSignalingDisconnected,
-          LanPeerFailure.sessionEnded => strings.videoSessionEnded,
-          LanPeerFailure.transport => strings.videoTransportLost,
-          _ => strings.videoSignalingUnavailable,
-        }),
+        onFailure: (failure) => _fail(
+          next,
+          (strings) => switch (failure) {
+            LanPeerFailure.negotiation => strings.videoNegotiationFailed,
+            LanPeerFailure.disconnected => strings.videoSignalingDisconnected,
+            LanPeerFailure.sessionEnded => strings.videoSessionEnded,
+            LanPeerFailure.transport => strings.videoTransportLost,
+            _ => strings.videoSignalingUnavailable,
+          },
+        ),
         onTrack: (event) => unawaited(_attach(next, event)),
         onDataChannel: (channel) {
           channel.onMessage = (packet) {
@@ -94,7 +97,7 @@ class WebRtcRobotVideo extends RobotVideo {
       next.link = link;
       await link.start(endpoint);
     } catch (_) {
-      _fail(next, strings.videoCameraUnavailable);
+      _fail(next, (strings) => strings.videoCameraUnavailable);
     }
   }
 
@@ -115,7 +118,7 @@ class WebRtcRobotVideo extends RobotVideo {
       attempt.renderer.srcObject = stream;
       notifyListeners();
     } catch (_) {
-      _fail(attempt, strings.videoNegotiationFailed);
+      _fail(attempt, (strings) => strings.videoNegotiationFailed);
     }
   }
 
@@ -140,7 +143,7 @@ class WebRtcRobotVideo extends RobotVideo {
   bool _current(_VideoAttempt attempt) =>
       !_disposed && identical(_attempt, attempt);
 
-  void _fail(_VideoAttempt attempt, String detail) {
+  void _fail(_VideoAttempt attempt, LocalizedAppMessage detail) {
     if (!_current(attempt)) return;
     _attempt = null;
     _phase = VideoPhase.failed;

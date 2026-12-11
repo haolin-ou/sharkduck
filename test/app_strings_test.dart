@@ -3,12 +3,15 @@ import 'package:sharkduck/app_strings.dart';
 import 'package:sharkduck/robot_api.dart';
 
 void main() {
-  test('APK flavor selects the shipped edition with a Chinese fallback', () {
-    expect(AppLanguage.fromFlavor('zh'), AppLanguage.zh);
-    expect(AppLanguage.fromFlavor('en'), AppLanguage.en);
-    expect(AppLanguage.fromFlavor(null), AppLanguage.zh);
-    expect(AppLanguage.fromFlavor('unsupported'), AppLanguage.zh);
-  });
+  test(
+    'system language selects Chinese or English with an English fallback',
+    () {
+      expect(AppLanguage.fromSystemLanguage('zh'), AppLanguage.zh);
+      expect(AppLanguage.fromSystemLanguage('en'), AppLanguage.en);
+      expect(AppLanguage.fromSystemLanguage('fr'), AppLanguage.en);
+      expect(AppLanguage.fromSystemLanguage(''), AppLanguage.en);
+    },
+  );
 
   test(
     'endpoint validation translates failures without changing the endpoint',

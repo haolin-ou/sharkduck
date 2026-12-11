@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sharkduck/app_strings.dart';
 import 'package:sharkduck/discovery.dart';
+import 'package:sharkduck/language_preference.dart';
 import 'package:sharkduck/main.dart';
 import 'package:sharkduck/recent_device.dart';
 import 'package:sharkduck/robot_api.dart';
@@ -16,6 +17,7 @@ import 'package:sharkduck/touch_controls.dart';
 
 void main() {
   _testLocales();
+  _testLanguageSettings();
   for (final language in AppLanguage.values) {
     testWidgets(
       '${language.name} API 40 bridge fault keeps telemetry and disables controls',
@@ -547,6 +549,7 @@ class _Harness {
   final samples = StreamController<RobotStatus>.broadcast(sync: true);
   DeviceDiscovery discovery = const _NoNearbyRobots();
   RecentDeviceStore? recentStore;
+  LanguagePreferenceStore? languageStore;
   final connectedEndpoints = <RobotEndpoint>[];
   Future<RobotHello> Function()? connectRobot;
   Future<RobotStatus> Function()? readRobotStatus;
@@ -568,7 +571,7 @@ class _Harness {
     ownsInput: false,
     inputActive: false,
   );
-  int released = 0, connections = 0;
+  int released = 0, connections = 0, closes = 0;
 
   void receive(RobotStatus value) {
     status = value;
@@ -585,7 +588,9 @@ class _Harness {
       RepaintBoundary(
         key: const Key('preview-boundary'),
         child: SharkDuckApp(
-          language: language,
+          language: languageStore == null ? language : null,
+          languagePreferenceStore:
+              languageStore ?? const AndroidLanguagePreferenceStore(),
           apiFactory: (endpoint) => _TestRobot(endpoint, this),
           discovery: discovery,
           recentDeviceStore: recentStore,
@@ -602,7 +607,9 @@ class _Harness {
       '192.168.1.50',
     );
     await tester.pump();
-    final english = language == AppLanguage.en;
+    final address = find.byKey(const Key('robot-address'));
+    final english =
+        Localizations.localeOf(tester.element(address)).languageCode == 'en';
     await _tapControl(tester, 'manual-connect');
     expect(find.text(english ? 'Robot online' : '机器人在线'), findsOneWidget);
   }
@@ -730,7 +737,7 @@ class _TestRobot implements RobotApi {
   }
 
   @override
-  void close() {}
+  void close() => harness.closes++;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -1534,6 +1541,353 @@ void _testLocales() {
         expect(tester.takeException(), isNull);
       },
     );
+  }
+}
+
+void _testLanguageSettings() {
+  testWidgets('first launch follows system locales including the fallback', (
+    tester,
+  ) async {
+    final dispatcher = tester.binding.platformDispatcher;
+    addTearDown(dispatcher.clearLocaleTestValue);
+    addTearDown(dispatcher.clearLocalesTestValue);
+    void setSystemLocale(Locale locale) {
+      dispatcher.localeTestValue = locale;
+      dispatcher.localesTestValue = [locale];
+    }
+
+    setSystemLocale(const Locale('fr', 'FR'));
+    final store = _LanguageStore();
+    final harness = _Harness()..languageStore = store;
+    await harness.open(tester, const Size(390, 740));
+    final address = find.byKey(const Key('robot-address'));
+    expect(Localizations.localeOf(tester.element(address)).languageCode, 'en');
+    expect(find.text('Connect to SharkDuck'), findsOneWidget);
+    expect(store.saves, isEmpty);
+
+    setSystemLocale(
+      const Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hant',
+        countryCode: 'TW',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(Localizations.localeOf(tester.element(address)).languageCode, 'zh');
+    expect(find.text('连接鸭鸭'), findsOneWidget);
+
+    setSystemLocale(const Locale('en', 'GB'));
+    await tester.pumpAndSettle();
+    expect(Localizations.localeOf(tester.element(address)).languageCode, 'en');
+    expect(find.text('Connect to SharkDuck'), findsOneWidget);
+    expect(store.saves, isEmpty);
+  });
+
+  testWidgets(
+    'manual language persists through a new App instance and system selection restores follow',
+    (tester) async {
+      final dispatcher = tester.binding.platformDispatcher;
+      addTearDown(dispatcher.clearLocaleTestValue);
+      addTearDown(dispatcher.clearLocalesTestValue);
+      dispatcher.localeTestValue = const Locale('en', 'US');
+      dispatcher.localesTestValue = const [Locale('en', 'US')];
+      final store = _LanguageStore();
+      final first = _Harness()..languageStore = store;
+      await first.open(tester, const Size(390, 740));
+      await _changeLanguage(tester, LanguagePreference.zh);
+      expect(find.text('连接鸭鸭'), findsOneWidget);
+      expect(store.preference, LanguagePreference.zh);
+      expect(store.saves, [LanguagePreference.zh]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      final next = _Harness()..languageStore = store;
+      await next.open(tester, const Size(390, 740));
+      expect(find.text('连接鸭鸭'), findsOneWidget);
+      await _changeLanguage(tester, LanguagePreference.system);
+      expect(find.text('Connect to SharkDuck'), findsOneWidget);
+      expect(store.saves, [LanguagePreference.zh, LanguagePreference.system]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      final reopened = _Harness()..languageStore = store;
+      await reopened.open(tester, const Size(390, 740));
+      expect(find.text('Connect to SharkDuck'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a late language load cannot override a newer selection', (
+    tester,
+  ) async {
+    final dispatcher = tester.binding.platformDispatcher;
+    addTearDown(dispatcher.clearLocaleTestValue);
+    addTearDown(dispatcher.clearLocalesTestValue);
+    dispatcher.localeTestValue = const Locale('zh', 'CN');
+    dispatcher.localesTestValue = const [Locale('zh', 'CN')];
+    final store = _LanguageStore()
+      ..loadedLater = Completer<LanguagePreference>();
+    final harness = _Harness()..languageStore = store;
+    await harness.open(tester, const Size(390, 740));
+
+    await _changeLanguage(tester, LanguagePreference.en);
+    expect(find.text('Connect to SharkDuck'), findsOneWidget);
+    store.loadedLater!.complete(LanguagePreference.zh);
+    await tester.pumpAndSettle();
+    expect(find.text('Connect to SharkDuck'), findsOneWidget);
+    expect(store.preference, LanguagePreference.en);
+    expect(store.saves, [LanguagePreference.en]);
+  });
+
+  testWidgets('a late load cannot reinterpret the visible System choice', (
+    tester,
+  ) async {
+    final dispatcher = tester.binding.platformDispatcher;
+    addTearDown(dispatcher.clearLocaleTestValue);
+    addTearDown(dispatcher.clearLocalesTestValue);
+    dispatcher.localeTestValue = const Locale('en', 'US');
+    dispatcher.localesTestValue = const [Locale('en', 'US')];
+    final store = _LanguageStore()
+      ..loadedLater = Completer<LanguagePreference>();
+    final harness = _Harness()..languageStore = store;
+    await harness.open(tester, const Size(390, 740));
+    await _tapControl(tester, 'open-settings');
+    expect(
+      tester
+          .widget<RadioGroup<LanguagePreference>>(
+            find.byType(RadioGroup<LanguagePreference>),
+          )
+          .groupValue,
+      LanguagePreference.system,
+    );
+    store.loadedLater!.complete(LanguagePreference.en);
+    await tester.pumpAndSettle();
+
+    await _tapControl(tester, 'language-option-system');
+    expect(store.saves, [LanguagePreference.system]);
+    expect(store.preference, LanguagePreference.system);
+  });
+
+  testWidgets('open settings and safety confirmation follow a system change', (
+    tester,
+  ) async {
+    final dispatcher = tester.binding.platformDispatcher;
+    addTearDown(dispatcher.clearLocaleTestValue);
+    addTearDown(dispatcher.clearLocalesTestValue);
+    void setLocale(Locale locale) {
+      dispatcher.localeTestValue = locale;
+      dispatcher.localesTestValue = [locale];
+    }
+
+    setLocale(const Locale('en', 'US'));
+    final harness = _Harness()..languageStore = _LanguageStore();
+    await harness.open(tester, const Size(920, 560));
+    await _tapControl(tester, 'open-settings');
+    final settings = find.byType(AlertDialog);
+    expect(
+      find.descendant(of: settings, matching: find.text('Settings')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: settings, matching: find.text('Follow system')),
+      findsOneWidget,
+    );
+
+    setLocale(const Locale('zh', 'CN'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: settings, matching: find.text('设置')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: settings, matching: find.text('应用语言')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: settings, matching: find.text('跟随系统')),
+      findsOneWidget,
+    );
+    await _press(tester, '取消');
+
+    setLocale(const Locale('en', 'US'));
+    await tester.pumpAndSettle();
+    await harness.connect(tester);
+    await _press(tester, 'Release torque');
+    final confirmation = find.byType(AlertDialog);
+    expect(
+      find.descendant(of: confirmation, matching: find.text('Release torque')),
+      findsOneWidget,
+    );
+    expect(find.text('Confirm release'), findsOneWidget);
+    expect(
+      find.text(
+        'Servos may go limp and the robot may fall. Support it before confirming.',
+      ),
+      findsOneWidget,
+    );
+
+    setLocale(const Locale('zh', 'CN'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: confirmation, matching: find.text('卸力')),
+      findsOneWidget,
+    );
+    expect(find.text('确认卸力'), findsOneWidget);
+    expect(find.text('舵机释放后鸭鸭可能倒下。扶稳机身，再确认卸力。'), findsOneWidget);
+    expect(find.text('Confirm release'), findsNothing);
+    await _press(tester, '取消');
+    expect(harness.commands, isEmpty);
+    expect(harness.connections, 1);
+  });
+
+  testWidgets('storage failure leaves the immediate language change usable', (
+    tester,
+  ) async {
+    final store = _LanguageStore(LanguagePreference.zh)..failToSave = true;
+    final harness = _Harness()..languageStore = store;
+    await harness.open(tester, const Size(390, 740));
+    await _changeLanguage(tester, LanguagePreference.en);
+    expect(find.text('Connect to SharkDuck'), findsOneWidget);
+    expect(store.saves, [LanguagePreference.en]);
+    expect(store.preference, LanguagePreference.zh);
+    expect(
+      find.text('Could not save the language setting. Try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('无法保存语言设置，请重试。'), findsNothing);
+
+    store.failToSave = false;
+    await _tapControl(tester, 'open-settings');
+    final selected = tester.widget<RadioGroup<LanguagePreference>>(
+      find.byType(RadioGroup<LanguagePreference>),
+    );
+    expect(selected.groupValue, LanguagePreference.en);
+    await _tapControl(tester, 'language-option-en');
+    expect(store.saves, [LanguagePreference.en, LanguagePreference.en]);
+    expect(store.preference, LanguagePreference.en);
+    expect(tester.takeException(), isNull);
+    expect(harness.connections, 0);
+  });
+
+  testWidgets(
+    'language change translates existing manual address and Bluetooth errors',
+    (tester) async {
+      final store = _LanguageStore(LanguagePreference.zh);
+      final discovery = _ScriptedDiscovery()
+        ..error = PlatformException(code: 'permission');
+      final harness = _Harness()
+        ..languageStore = store
+        ..discovery = discovery;
+      await harness.open(tester, const Size(450, 800));
+      final address = find.byKey(const Key('robot-address'));
+      await tester.enterText(address, 'invalid-host');
+      await tester.pump();
+      await _tapControl(tester, 'manual-connect');
+      expect(find.text('请输入机器人局域网 IPv4 地址'), findsOneWidget);
+
+      await _changeLanguage(tester, LanguagePreference.en);
+      expect(find.text('Enter the robot’s LAN IPv4 address'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(address).controller?.text,
+        'invalid-host',
+      );
+
+      await _tapControl(tester, 'search-nearby');
+      expect(
+        find.text(
+          'Bluetooth permission was denied. You can enter the address manually.',
+        ),
+        findsOneWidget,
+      );
+      await _changeLanguage(tester, LanguagePreference.zh);
+      expect(find.text('附近设备权限未授予。可手动输入地址。'), findsOneWidget);
+      expect(harness.connections, 0);
+    },
+  );
+
+  testWidgets(
+    'switching connected pages retains the session and never resumes held input',
+    (tester) async {
+      final store = _LanguageStore(LanguagePreference.zh);
+      final harness = _Harness()..languageStore = store;
+      await harness.open(tester, const Size(920, 560));
+      await harness.connect(tester);
+      await _press(tester, '打开视频');
+      expect(find.text('视频已断开'), findsOneWidget);
+      await _changeLanguage(tester, LanguagePreference.en);
+      expect(find.text('Video disconnected'), findsOneWidget);
+      await _press(tester, 'Retry video');
+      expect(find.byKey(const Key('simulated-video')), findsOneWidget);
+
+      final (left, _) = await harness.pads(tester);
+      final held = await tester.startGesture(left, pointer: 14);
+      await held.moveBy(const Offset(0, -25));
+      await tester.pump();
+      expect(harness.frames.any((frame) => !frame.isNeutral), isTrue);
+
+      await _changeLanguage(tester, LanguagePreference.zh);
+      final sent = harness.frames.where((frame) => !frame.isNeutral).length;
+      await held.moveBy(const Offset(0, -20));
+      await tester.pump(const Duration(milliseconds: 250));
+      await held.up();
+      expect(
+        harness.frames.where((frame) => !frame.isNeutral),
+        hasLength(sent),
+      );
+      expect(harness.released, greaterThan(0));
+      expect(find.byKey(const Key('simulated-video')), findsOneWidget);
+      expect(find.text('机器人在线'), findsOneWidget);
+
+      await _press(tester, '遥测', first: true);
+      await _press(tester, '关节');
+      expect(find.text('关节 1'), findsOneWidget);
+      await _changeLanguage(tester, LanguagePreference.en);
+      expect(find.text('Joint 1'), findsOneWidget);
+      expect(find.text('0.0°'), findsOneWidget);
+      _expectLanguage(tester, true);
+
+      await _press(tester, 'Diagnostics', first: true);
+      expect(
+        tester.widget<SelectableText>(find.byType(SelectableText)).data,
+        contains('Connection state Connected'),
+      );
+      await _changeLanguage(tester, LanguagePreference.zh);
+      expect(
+        tester.widget<SelectableText>(find.byType(SelectableText)).data,
+        contains('连接状态 已连接'),
+      );
+      expect(harness.connections, 1);
+      expect(harness.closes, 0);
+      expect(harness.connectedEndpoints, [RobotEndpoint.parse('192.168.1.50')]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+Future<void> _changeLanguage(
+  WidgetTester tester,
+  LanguagePreference preference,
+) async {
+  await _tapControl(tester, 'open-settings');
+  await _tapControl(tester, 'language-option-${preference.name}');
+}
+
+class _LanguageStore implements LanguagePreferenceStore {
+  _LanguageStore([this.preference = LanguagePreference.system]);
+
+  LanguagePreference preference;
+  Completer<LanguagePreference>? loadedLater;
+  bool failToSave = false;
+  final saves = <LanguagePreference>[];
+
+  @override
+  Future<LanguagePreference> load() async {
+    final pending = loadedLater;
+    return pending == null ? preference : await pending.future;
+  }
+
+  @override
+  Future<void> save(LanguagePreference next) async {
+    saves.add(next);
+    if (failToSave) throw StateError('fixture could not store language');
+    preference = next;
   }
 }
 
