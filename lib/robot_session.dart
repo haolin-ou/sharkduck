@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'adaptive_robot_api.dart';
 import 'app_strings.dart';
 import 'robot_api.dart';
 
@@ -31,7 +32,7 @@ class RobotSession extends ChangeNotifier {
     this.strings = AppStrings.zh,
     this.inputInterval = const Duration(milliseconds: 100),
     this.telemetryTimeout = const Duration(seconds: 3),
-  }) : _apiFactory = apiFactory ?? RobotApi.new;
+  }) : _apiFactory = apiFactory ?? AdaptiveRobotApi.new;
 
   final AppStrings strings;
   final RobotApiFactory _apiFactory;
@@ -74,6 +75,8 @@ class RobotSession extends ChangeNotifier {
 
   bool get telemetryFresh =>
       _sampleAt != null && _clock.elapsed - _sampleAt! < telemetryTimeout;
+
+  RobotProtocol? get protocol => hello?.protocol;
 
   bool get actionPending => _actionPending;
   int get connectionGeneration => _generation;
@@ -123,7 +126,9 @@ class RobotSession extends ChangeNotifier {
   ControlAuthority get authority {
     if (state != RobotConnectionState.connected ||
         !telemetryFresh ||
-        status?.online != true) {
+        status?.online != true ||
+        (protocol == RobotProtocol.api40Bridge &&
+            status?.controlFault == true)) {
       return ControlAuthority.unavailable;
     }
     if (status?.physicalGamepad == true) return ControlAuthority.physical;
@@ -725,12 +730,18 @@ class RobotSession extends ChangeNotifier {
     ControlAuthority.unavailable => strings.controlUnavailable,
   };
 
+  String get _diagnosticProtocol => switch (protocol) {
+    RobotProtocol.api40 => strings.api40ReadOnlyBadge,
+    RobotProtocol.api40Bridge when capabilities.timedInput => 'API 40 · v1',
+    _ => capabilities.timedInput ? 'v1' : strings.unavailable,
+  };
+
   String sanitizedDiagnostics() => [
     'SharkDuck Android',
     '${strings.connectionState} $_diagnosticConnection',
     '${strings.telemetry} ${telemetryFresh ? strings.telemetryReceived : strings.telemetryStale}',
     '${strings.authority} $authorityLabel',
-    '${strings.controlProtocol} ${capabilities.timedInput ? 'v1' : strings.unavailable}',
+    '${strings.controlProtocol} $_diagnosticProtocol',
     '${strings.connectionAttempts} $_connectionAttempts',
     '${strings.samplesReceived} $_receivedSamples',
     '${strings.inputFramesReceived} $_acceptedFrames',

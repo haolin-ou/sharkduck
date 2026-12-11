@@ -16,6 +16,122 @@ import 'package:sharkduck/touch_controls.dart';
 
 void main() {
   _testLocales();
+  for (final language in AppLanguage.values) {
+    testWidgets(
+      '${language.name} API 40 bridge fault keeps telemetry and disables controls',
+      (tester) async {
+        final english = language == AppLanguage.en;
+        final harness = _Harness(language: language);
+        harness.connectRobot = () async => const RobotHello(
+          hostname: 'fixture-bridge40',
+          version: 'fixture',
+          setupHotspot: false,
+          protocol: RobotProtocol.api40Bridge,
+        );
+        await harness.open(tester, const Size(640, 320));
+        await harness.connect(tester);
+        final sticks = find.byType(TouchStick);
+        expect(
+          tester.widgetList<TouchStick>(sticks).every((stick) => stick.enabled),
+          isTrue,
+        );
+        final (left, _) = await harness.pads(tester);
+        final finger = await tester.startGesture(left);
+        await finger.moveBy(const Offset(0, -25));
+        await tester.pump();
+        expect(harness.frames.any((frame) => !frame.isNeutral), isTrue);
+
+        harness.receive(_readyStatus(controlFault: true));
+        await tester.pumpAndSettle();
+        final reason = find.text(
+          english
+              ? 'Device control link fault. Neutral input is unconfirmed. Recover control on the device.'
+              : '设备控制通道故障，回中未确认。需要在设备端安全恢复控制。',
+        );
+        await tester.ensureVisible(reason);
+        await tester.pumpAndSettle();
+        expect(reason.hitTestable(), findsOneWidget);
+        expect(find.text(english ? 'Robot online' : '机器人在线'), findsOneWidget);
+        expect(
+          tester
+              .widgetList<TouchStick>(sticks)
+              .every((stick) => !stick.enabled),
+          isTrue,
+        );
+        final frameCount = harness.frames.length;
+        await finger.moveBy(const Offset(0, -20));
+        await tester.pump(const Duration(milliseconds: 500));
+        await finger.up();
+        expect(harness.frames.length, frameCount);
+        expect(tester.takeException(), isNull);
+      },
+    );
+    testWidgets(
+      '${language.name} native API 40 is readable and sends no input',
+      (tester) async {
+        final english = language == AppLanguage.en;
+        final harness = _Harness(language: language);
+        harness.connectRobot = () async => const RobotHello(
+          hostname: 'fixture-api40',
+          version: 'fixture',
+          setupHotspot: false,
+          protocol: RobotProtocol.api40,
+        );
+        harness.status = const RobotStatus(online: true, fallen: false);
+        harness.capabilities = const RobotCapabilities();
+        await harness.open(tester, const Size(640, 320));
+        await harness.connect(tester);
+        final statusLabel = english ? 'Robot online' : '机器人在线';
+        expect(
+          find.text(english ? 'API 40 · view only' : 'API 40 · 只读'),
+          findsOneWidget,
+        );
+        final reason = find.text(
+          english
+              ? 'Built-in camera and telemetry are available. Sticks and actions need the device-side control adapter.'
+              : '已连接内置摄像头和遥测。摇杆和动作需要设备端控制适配。',
+        );
+        await tester.ensureVisible(reason);
+        await tester.pumpAndSettle();
+        expect(reason.hitTestable(), findsOneWidget);
+        expect(
+          tester
+              .widgetList<TouchStick>(find.byType(TouchStick))
+              .map((stick) => stick.enabled),
+          [false, false],
+        );
+        final stand = find.widgetWithText(
+          FilledButton,
+          english ? 'Stand' : '站立',
+        );
+        expect(tester.widget<FilledButton>(stand).onPressed, isNull);
+        await _press(tester, english ? 'Open video' : '打开视频');
+        expect(tester.takeException(), isNull, reason: 'compact video failure');
+        expect(find.text(statusLabel), findsOneWidget);
+        await _press(tester, english ? 'Retry video' : '重试视频');
+        expect(tester.takeException(), isNull, reason: 'compact video retry');
+        expect(find.byKey(const Key('simulated-video')), findsOneWidget);
+
+        final (left, _) = await harness.pads(tester);
+        final finger = await tester.startGesture(left);
+        await finger.moveBy(const Offset(0, -25));
+        await finger.up();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(harness.frames, isEmpty);
+        expect(harness.commands, isEmpty);
+        expect(harness.released, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   final captureDir = Platform.environment['SHARKDUCK_SCREENSHOTS'];
   if (captureDir != null) {
     testWidgets('capture rendered Flutter dashboard preview', (tester) async {
@@ -509,6 +625,7 @@ class _Harness {
 
 RobotStatus _readyStatus({
   bool physicalGamepad = false,
+  bool controlFault = false,
   bool controlled = false,
   bool online = true,
   bool jointStatusFresh = true,
@@ -524,6 +641,7 @@ RobotStatus _readyStatus({
   sampleAgeMs: 0,
   imuReady: true,
   physicalGamepad: physicalGamepad,
+  controlFault: controlFault,
   controlled: controlled,
   homed: true,
   policyEnabled: true,
@@ -853,6 +971,41 @@ void _testLocales() {
         expect(harness.connectedEndpoints, [selected]);
         expect(store.saves.single.endpoint, selected);
         expect(store.saves.single.nickname, 'fixture-duck');
+        _expectLanguage(tester, english);
+      },
+    );
+
+    testWidgets(
+      '${language.name} late BLE permission denial leaves the current scan active',
+      (tester) async {
+        final earlier = Completer<List<RobotEndpoint>>();
+        final later = Completer<List<RobotEndpoint>>();
+        final discovery = _ScriptedDiscovery()..pending = earlier.future;
+        final harness = _Harness(language: language)..discovery = discovery;
+        await harness.open(tester, const Size(390, 740));
+
+        await _tapControl(tester, 'search-nearby', settle: false);
+        await _press(tester, label('取消搜索', 'Cancel search'));
+        discovery.pending = later.future;
+        await _tapControl(tester, 'search-nearby', settle: false);
+        earlier.completeError(PlatformException(code: 'permission'));
+        await tester.pump();
+        expect(find.text(label('取消搜索', 'Cancel search')), findsOneWidget);
+        expect(
+          find.text(AppStrings(language).bluetoothPermissionDenied),
+          findsNothing,
+        );
+
+        final endpoint = RobotEndpoint.parse('192.168.137.207');
+        later.complete([endpoint]);
+        await tester.pumpAndSettle();
+        expect(find.byKey(ValueKey('nearby-device-$endpoint')), findsOneWidget);
+        expect(
+          find.text(AppStrings(language).manualAddressHelp),
+          findsOneWidget,
+        );
+        expect(harness.connections, 0);
+        expect(discovery.cancels, 1);
         _expectLanguage(tester, english);
       },
     );

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'app_strings.dart';
+import 'lan_webrtc.dart';
 import 'robot_api.dart';
 
 enum VideoPhase { idle, connecting, live, failed }
@@ -76,163 +76,46 @@ class WebRtcRobotVideo extends RobotVideo {
         await next.disposeRenderer();
         return;
       }
-      final socketRequest = WebSocket.connect(
-        endpoint.cameraSignal.toString(),
-        customClient: next.client,
-      );
-      final socket = await socketRequest.timeout(
-        const Duration(seconds: 5),
-        onTimeout: () {
-          unawaited(
-            socketRequest.then<void>((lateSocket) async {
-              await lateSocket.close();
-            }, onError: (_) {}),
-          );
-          throw TimeoutException('camera signaling');
+      final link = LanWebRtc(
+        onFailure: (failure) => _fail(next, switch (failure) {
+          LanPeerFailure.negotiation => strings.videoNegotiationFailed,
+          LanPeerFailure.disconnected => strings.videoSignalingDisconnected,
+          LanPeerFailure.sessionEnded => strings.videoSessionEnded,
+          LanPeerFailure.transport => strings.videoTransportLost,
+          _ => strings.videoSignalingUnavailable,
+        }),
+        onTrack: (event) => unawaited(_attach(next, event)),
+        onDataChannel: (channel) {
+          channel.onMessage = (packet) {
+            if (_current(next) && !packet.isBinary) _metadata(packet.text);
+          };
         },
       );
-      if (!_current(next)) {
-        await socket.close();
-        return;
-      }
-      next.socket = socket;
-      next.signals = socket.listen(
-        (event) {
-          next.queue = next.queue
-              .then((_) async {
-                if (!_current(next) ||
-                    event is! String ||
-                    event.length > 262144) {
-                  return;
-                }
-                final signal = asMap(jsonDecode(event));
-                if (signal != null) await _signal(next, signal);
-              })
-              .catchError((Object _) {
-                _fail(next, strings.videoNegotiationFailed);
-              });
-        },
-        onDone: () => _fail(next, strings.videoSignalingDisconnected),
-        onError: (Object _) => _fail(next, strings.videoSignalingUnavailable),
-      );
+      next.link = link;
+      await link.start(endpoint);
     } catch (_) {
       _fail(next, strings.videoCameraUnavailable);
     }
   }
 
-  Future<void> _signal(_VideoAttempt attempt, JsonMap message) async {
-    final type = message['type'];
-    if (type == 'welcome') {
-      attempt.send({'type': 'list'});
-    } else if (type == 'list' && !attempt.requested) {
-      final producers = message['producers'];
-      final producer = producers is List && producers.isNotEmpty
-          ? (asMap(producers.first)?['id'])
-          : null;
-      if (producer is! String) {
-        attempt.listRetry?.cancel();
-        attempt.listRetry = Timer(const Duration(milliseconds: 300), () {
-          if (_current(attempt) && !attempt.requested) {
-            attempt.send({'type': 'list'});
-          }
-        });
-        return;
+  Future<void> _attach(_VideoAttempt attempt, RTCTrackEvent event) async {
+    if (!_current(attempt) || event.track.kind != 'video') return;
+    try {
+      var stream = event.streams.isEmpty ? null : event.streams.first;
+      if (stream == null) {
+        stream = await createLocalMediaStream('sharkduck-inbound');
+        if (!_current(attempt)) {
+          await stream.dispose();
+          return;
+        }
+        attempt.inboundStream = stream;
+        await stream.addTrack(event.track);
       }
-      attempt.requested = true;
-      attempt.send({'type': 'startSession', 'peerId': producer});
-    } else if (type == 'sessionStarted') {
-      final id = message['sessionId'];
-      if (id is! String || attempt.peer != null) return;
-      attempt.sessionId = id;
-      final peer = await createPeerConnection({
-        'iceServers': [],
-        'sdpSemantics': 'unified-plan',
-      });
-      if (!_current(attempt)) {
-        await peer.close();
-        await peer.dispose();
-        return;
-      }
-      attempt.peer = peer;
-      peer.onIceCandidate = (candidate) {
-        if (_current(attempt) && candidate.candidate != null) {
-          attempt.sendPeer({
-            'ice': {
-              'candidate': candidate.candidate,
-              'sdpMLineIndex': candidate.sdpMLineIndex,
-              if (candidate.sdpMid != null) 'sdpMid': candidate.sdpMid,
-            },
-          });
-        }
-      };
-      peer.onTrack = (event) async {
-        if (!_current(attempt) || event.track.kind != 'video') return;
-        var stream = event.streams.isEmpty ? null : event.streams.first;
-        if (stream == null) {
-          stream = await createLocalMediaStream('sharkduck-inbound');
-          if (!_current(attempt)) {
-            await stream.dispose();
-            return;
-          }
-          attempt.inboundStream = stream;
-          await stream.addTrack(event.track);
-        }
-        if (!_current(attempt)) return;
-        attempt.renderer.srcObject = stream;
-        // Attach the native texture before reporting a rendered frame.
-        notifyListeners();
-      };
-      peer.onDataChannel = (channel) {
-        channel.onMessage = (packet) {
-          if (_current(attempt) && !packet.isBinary) _metadata(packet.text);
-        };
-      };
-      peer.onConnectionState = (state) {
-        if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
-            state ==
-                RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
-            state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
-          _fail(attempt, strings.videoTransportLost);
-        }
-      };
-    } else if (type == 'peer' && message['sessionId'] == attempt.sessionId) {
-      final peer = attempt.peer;
-      if (peer == null) return;
-      final sdp = asMap(message['sdp']);
-      final incoming = asMap(message['ice']);
-      if (sdp?['type'] == 'offer' && sdp?['sdp'] is String) {
-        await peer.setRemoteDescription(
-          RTCSessionDescription(sdp!['sdp'] as String, 'offer'),
-        );
-        if (!_current(attempt)) return;
-        attempt.haveOffer = true;
-        for (final candidate in attempt.ice) {
-          await peer.addCandidate(candidate);
-          if (!_current(attempt)) return;
-        }
-        attempt.ice.clear();
-        final answer = await peer.createAnswer();
-        if (!_current(attempt)) return;
-        await peer.setLocalDescription(answer);
-        if (_current(attempt)) {
-          attempt.sendPeer({
-            'sdp': {'type': 'answer', 'sdp': answer.sdp},
-          });
-        }
-      } else if (incoming?['candidate'] is String) {
-        final candidate = RTCIceCandidate(
-          incoming!['candidate'] as String,
-          incoming['sdpMid'] as String?,
-          incoming['sdpMLineIndex'] as int?,
-        );
-        if (attempt.haveOffer) {
-          await peer.addCandidate(candidate);
-        } else if (attempt.ice.length < 256) {
-          attempt.ice.add(candidate);
-        }
-      }
-    } else if (type == 'error' || type == 'endSession') {
-      _fail(attempt, strings.videoSessionEnded);
+      if (!_current(attempt)) return;
+      attempt.renderer.srcObject = stream;
+      notifyListeners();
+    } catch (_) {
+      _fail(attempt, strings.videoNegotiationFailed);
     }
   }
 
@@ -309,40 +192,14 @@ class WebRtcRobotVideo extends RobotVideo {
 
 class _VideoAttempt {
   final renderer = RTCVideoRenderer();
-  final client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 5)
-    ..findProxy = (_) => 'DIRECT';
-
-  Timer? timeout, listRetry;
-  WebSocket? socket;
-  StreamSubscription<dynamic>? signals;
-  RTCPeerConnection? peer;
+  LanWebRtc? link;
+  Timer? timeout;
   MediaStream? inboundStream;
-  Future<void> queue = Future.value();
-  final ice = <RTCIceCandidate>[];
-  bool requested = false,
-      haveOffer = false,
-      rendererReady = false,
-      rendererDisposed = false;
-  String? sessionId;
-
-  void send(JsonMap value) => socket?.add(jsonEncode(value));
-  void sendPeer(JsonMap value) =>
-      send({'type': 'peer', 'sessionId': sessionId, ...value});
+  bool rendererReady = false, rendererDisposed = false;
 
   Future<void> close() async {
     timeout?.cancel();
-    listRetry?.cancel();
-    await _bestEffort(() async {
-      if (sessionId != null && socket?.readyState == WebSocket.open) {
-        send({'type': 'endSession', 'sessionId': sessionId});
-      }
-    });
-    await _bestEffort(() => signals?.cancel());
-    client.close(force: true);
-    await _bestEffort(() => socket?.close());
-    await _bestEffort(() => peer?.close());
-    await _bestEffort(() => peer?.dispose());
+    await _bestEffort(() => link?.close());
     await _bestEffort(disposeRenderer);
     await _bestEffort(() => inboundStream?.dispose());
   }

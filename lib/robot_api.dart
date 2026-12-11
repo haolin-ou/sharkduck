@@ -70,13 +70,17 @@ class RobotEndpoint {
   int get hashCode => Object.hash(host, port);
 }
 
+enum RobotProtocol { mobileV340, api40, api40Bridge }
+
 class RobotHello {
   const RobotHello({
     required this.hostname,
     required this.version,
     required this.setupHotspot,
+    this.protocol = RobotProtocol.mobileV340,
   });
 
+  final RobotProtocol protocol;
   final String hostname;
   final String version;
   final bool setupHotspot;
@@ -157,6 +161,8 @@ class RobotStatus {
     this.policyEnabled,
     this.torqueState,
     this.sitting,
+    this.fallen,
+    this.controlFault = false,
     this.torqueOffPending,
     this.timestamp,
     this.statusTickMs,
@@ -213,6 +219,8 @@ class RobotStatus {
       policyEnabled: fresh ? asBool(extension?['policy_enabled']) : null,
       torqueState: fresh ? safeString(extension?['torque_state']) : null,
       sitting: fresh ? asBool(extension?['sitting']) : null,
+      fallen: fresh ? asBool(extension?['fallen']) : null,
+      controlFault: extension?['control_fault'] == true,
       torqueOffPending: fresh ? asBool(extension?['torque_off_pending']) : null,
       timestamp: finiteDouble(data['timestamp']),
       statusTickMs: extension?['status_tick_ms'] is int
@@ -240,7 +248,8 @@ class RobotStatus {
       policyEnabled,
       sitting;
   final List<JointReading> joints;
-  final bool? torqueOffPending;
+  final bool? torqueOffPending, fallen;
+  final bool controlFault;
   final double? timestamp, rollDegrees, pitchDegrees;
   final int? statusTickMs, sampleTickMs;
 }
@@ -390,6 +399,10 @@ class RobotApi {
   final HttpClient _http, _sse;
   String? _sessionCookie;
   bool _closed = false;
+  bool _verifiedMobileHealth = false;
+
+  bool get verifiedMobileHealth => _verifiedMobileHealth;
+  bool get permitsHttpWrites => true;
 
   static const _defaultTimeout = Duration(seconds: 3);
   static const _inputTimeout = Duration(milliseconds: 450);
@@ -404,6 +417,7 @@ class RobotApi {
     if (health['ready'] != true || version == null) {
       throw const RobotException(RobotFailure.invalidResponse);
     }
+    _verifiedMobileHealth = true;
     final hello = await _json('/api/mobile/hello', captureCookie: true);
     final hostname = safeString(hello['hostname']);
     if (_sessionCookie == null || hostname == null) {
@@ -413,6 +427,9 @@ class RobotApi {
       hostname: hostname,
       version: version,
       setupHotspot: hello['setup_hotspot'] == true,
+      protocol: health['protocol'] == 'sharkduck-control40-v1'
+          ? RobotProtocol.api40Bridge
+          : RobotProtocol.mobileV340,
     );
   }
 
@@ -691,6 +708,9 @@ class RobotApi {
     InputCancellation? cancellation,
   }) async {
     HttpClientRequest? request;
+    if (body != null && !permitsHttpWrites) {
+      throw const RobotException(RobotFailure.rejected);
+    }
     final stopwatch = Stopwatch()..start();
     Duration remaining() => timeout - stopwatch.elapsed;
     try {

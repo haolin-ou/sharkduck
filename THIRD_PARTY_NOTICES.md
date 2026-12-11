@@ -6,6 +6,7 @@ The SharkDuck project implements the Dart client, Android Bluetooth bridge, app 
 - `flutter_webrtc 1.7.0` uses the MIT License reproduced below. Its Android build uses `io.github.webrtc-sdk:android:150.7871.09` from Maven. The native WebRTC dependency retains its upstream notices. See the [WebRTC SDK for Android](https://github.com/webrtc-sdk/android).
 - `pubspec.lock` records the versions and hashes of the Dart dependencies. Gradle resolves the Android dependencies.
 - Install the kissqy Zero distribution and firmware separately. The installer preserves the original distribution on the device along with the original authors' licenses, official licenses, and third-party licenses. The integration is pinned to [V340 source commit a8973f2](https://github.com/kissqy/Microduck-kissqy/tree/a8973f2f19857a2f39c3f60c15f157d33d333c06/versions/v340). The patch anchors in `zero/install.py` quote a few lines from `console/zero_web.py`, `console/zero_robot.py`, `console/remote_input.py`, and `console/input_channel.py` at that commit.
+- The API 40 client and control bridge implement the interfaces described by the V164/control.40 source retained in the V167 archive at the same upstream commit. Bluetooth discovery uses the service UUID and IPv4 advertisement layout from duck-ble at that commit. See the [upstream license index](https://github.com/kissqy/Microduck-kissqy/blob/a8973f2f19857a2f39c3f60c15f157d33d333c06/LICENSE) for the firmware, web interface, and model licenses.
 
 ## flutter_webrtc 1.7.0
 

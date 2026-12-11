@@ -19,7 +19,6 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val results = linkedSetOf<String>()
-    private val namePattern = Regex("^kissqy ([0-9]{1,3}(?:\\.[0-9]{1,3}){3})$", RegexOption.IGNORE_CASE)
     private var pending: MethodChannel.Result? = null
     private var scanner: BluetoothLeScanner? = null
     private var callback: ScanCallback? = null
@@ -132,30 +131,10 @@ class MainActivity : FlutterActivity() {
                 finishScan("unavailable")
                 return
             }
-            val observer = object : ScanCallback() {
-                override fun onScanResult(callbackType: Int, result: ScanResult) {
-                    record(this, result)
-                }
-
-                override fun onBatchScanResults(found: List<ScanResult>) {
-                    found.forEach { record(this, it) }
-                }
-
-                override fun onScanFailed(errorCode: Int) {
-                    handler.post {
-                        if (callback === this) {
-                            finishScan("scan_failed")
-                        }
-                    }
-                }
-            }
             scanner = activeScanner
-            callback = observer
-            val settings = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-                .build()
-            activeScanner.startScan(emptyList(), settings, observer)
+            val extended = Build.VERSION.SDK_INT >= 26 && bluetooth.isLeExtendedAdvertisingSupported
             handler.postDelayed(deadline, 5000)
+            startScan(activeScanner, extended)
         } catch (error: SecurityException) {
             finishScan("permission")
         } catch (error: IllegalStateException) {
@@ -164,9 +143,48 @@ class MainActivity : FlutterActivity() {
     }
 
     @SuppressLint("MissingPermission")
+    private fun startScan(activeScanner: BluetoothLeScanner, extended: Boolean) {
+        val observer = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                record(this, result)
+            }
+
+            override fun onBatchScanResults(found: List<ScanResult>) {
+                found.forEach { record(this, it) }
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                handler.post {
+                    if (callback !== this) return@post
+                    if (extended && errorCode == ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED) {
+                        startScan(activeScanner, extended = false)
+                    } else {
+                        finishScan("scan_failed")
+                    }
+                }
+            }
+        }
+        callback = observer
+        try {
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            if (Build.VERSION.SDK_INT >= 26 && extended) {
+                settings.setLegacy(false)
+            }
+            activeScanner.startScan(emptyList(), settings.build(), observer)
+        } catch (error: SecurityException) {
+            finishScan("permission")
+        } catch (error: IllegalStateException) {
+            finishScan("scan_failed")
+        }
+    }
+
     private fun record(observer: ScanCallback, result: ScanResult) {
-        val advertised = result.scanRecord?.deviceName ?: return
-        val ip = namePattern.matchEntire(advertised.trim())?.groupValues?.get(1) ?: return
+        val advertisement = result.scanRecord ?: return
+        val ip = DuckAdvertisement.candidate(
+            localName = advertisement.deviceName,
+            serviceUuids = advertisement.serviceUuids.orEmpty().map { it.uuid },
+            manufacturerData = advertisement.getManufacturerSpecificData(DuckAdvertisement.MANUFACTURER_ID),
+        ) ?: return
         handler.post {
             if (callback === observer && results.size < 32) results.add(ip)
         }

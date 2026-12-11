@@ -65,8 +65,15 @@ extension _DashboardPanels on _DashboardState {
               children: [
                 if (session.hello?.hostname != null)
                   Text(session.hello!.hostname, style: secondaryText),
-                if (session.endpoint != null)
-                  Text(session.endpoint.toString(), style: secondaryText),
+                if (session.endpoint case final endpoint?)
+                  Text(
+                    session.protocol == RobotProtocol.api40
+                        ? endpoint.cameraSignal.authority
+                        : endpoint.toString(),
+                    style: secondaryText,
+                  ),
+                if (session.protocol == RobotProtocol.api40)
+                  Text(strings.api40ReadOnlyBadge, style: secondaryText),
                 Text(
                   authorityText(),
                   style: secondaryText?.copyWith(
@@ -255,10 +262,9 @@ extension _DashboardPanels on _DashboardState {
         strings.camera,
         Icons.videocam_outlined,
         compact: true,
-        trailing: TextButton.icon(
+        trailing: TextButton(
           onPressed: connected ? videoToggle : null,
-          icon: const Icon(Icons.play_arrow_rounded, size: 19),
-          label: Text(
+          child: Text(
             phase == VideoPhase.failed ? strings.retryVideo : strings.openVideo,
           ),
         ),
@@ -364,9 +370,16 @@ extension _DashboardPanels on _DashboardState {
       (true, _, _, _, true) => strings.robotSitting,
       _ => strings.waitingForPose,
     };
+    final control40Fault =
+        session.protocol == RobotProtocol.api40Bridge &&
+        session.status?.controlFault == true;
     final capabilityHint = switch (session.capabilityState) {
+      _ when control40Fault => strings.control40Fault,
       RobotCapabilityState.checking => strings.checkingCapabilities,
       RobotCapabilityState.failed => strings.capabilitiesUnavailable,
+      RobotCapabilityState.missing
+          when session.protocol == RobotProtocol.api40 =>
+        strings.api40ReadOnly,
       RobotCapabilityState.missing => strings.stockReadOnly,
       RobotCapabilityState.available when !session.capabilities.timedInput =>
         strings.timedControlUnavailable,
@@ -579,12 +592,16 @@ extension _DashboardPanels on _DashboardState {
     final data = session.status;
     final fresh = session.telemetryFresh && data?.online == true;
     final jointsFresh = fresh && session.jointTelemetryFresh;
+    final nativeReadback = session.protocol == RobotProtocol.api40;
+    final poseVisible = nativeReadback ? fresh : jointsFresh;
     final body = switch (telemetryPage) {
       1 =>
         data == null || data.joints.isEmpty
             ? Text(strings.noJointData)
             : Column(
                 children: [
+                  if (nativeReadback)
+                    Text(strings.api40JointNote, style: secondaryText),
                   for (final joint in data.joints)
                     ListTile(
                       dense: true,
@@ -592,7 +609,7 @@ extension _DashboardPanels on _DashboardState {
                       title: Text(joint.name),
                       subtitle: Text(strings.jointNumber(joint.id)),
                       trailing: Text(
-                        jointsFresh
+                        poseVisible
                             ? measure(joint.angleDegrees, '°')
                             : strings.expired,
                       ),
@@ -600,21 +617,27 @@ extension _DashboardPanels on _DashboardState {
                 ],
               ),
       2 => grid({
-        strings.roll: jointsFresh
+        strings.roll: poseVisible
             ? measure(data?.rollDegrees, '°')
             : strings.waitingForSample,
-        strings.pitch: jointsFresh
+        strings.pitch: poseVisible
             ? measure(data?.pitchDegrees, '°')
             : strings.waitingForSample,
-        strings.homePosition: jointsFresh
+        strings.homePosition: poseVisible
             ? boolLabel(data?.homed, strings.homed, strings.notHomed)
             : strings.unknown,
-        strings.sitting: jointsFresh
+        strings.sitting: poseVisible
             ? boolLabel(data?.sitting, strings.sitting, strings.notSitting)
             : strings.unknown,
-        strings.policy: jointsFresh
+        (nativeReadback
+            ? strings.policyConfigured
+            : strings.policy): poseVisible
             ? boolLabel(data?.policyEnabled, strings.enabled, strings.disabled)
             : strings.unknown,
+        if (data?.fallen != null)
+          strings.fallenState: poseVisible
+              ? boolLabel(data?.fallen, strings.fallen, strings.noFall)
+              : strings.unknown,
         strings.torque: jointsFresh && data?.torqueState == 'on'
             ? strings.torqueOn
             : jointsFresh && data?.torqueState == 'off'
@@ -622,13 +645,15 @@ extension _DashboardPanels on _DashboardState {
             : strings.unknown,
       }),
       _ => grid({
-        strings.battery: fresh && data?.servoSampleFresh == true
+        strings.battery:
+            fresh && (nativeReadback || data?.servoSampleFresh == true)
             ? measure(data?.batteryVolts, ' V')
             : strings.unknown,
         strings.boardTemp: fresh
             ? measure(data?.cpuTemperature, ' °C')
             : strings.unknown,
-        strings.maxServoTemp: fresh && data?.servoSampleFresh == true
+        strings.maxServoTemp:
+            fresh && (nativeReadback || data?.servoSampleFresh == true)
             ? measure(data?.hottestServo, ' °C')
             : strings.unknown,
         strings.servosOnline:

@@ -58,8 +58,8 @@ class AppStrings {
         'open http://10.42.0.1:8088 in a browser.',
   );
   String get manualAddressHelp => _text(
-    '可在手机蓝牙设置里找 kissqy 后面的 IP，无需配对。',
-    'In your phone’s Bluetooth settings, look for the IP after kissqy. Pairing is unnecessary.',
+    '可从路由器的已连接设备中查找 IP。V340 也会在蓝牙名称 kissqy 后显示 IP。',
+    'Look up the IP in your router’s connected devices. V340 also shows it after kissqy in the Bluetooth name.',
   );
   String get retryConnection => _text('立即重试', 'Retry now');
   String get connectionNextStep => _text(
@@ -87,6 +87,23 @@ class AppStrings {
     '未找到控制适配入口。安装设备对应的 Zero 适配后可操控。',
     'Control adapter not found. Install the Zero adapter for this device to enable control.',
   );
+  String get api40ReadOnlyBadge => _text('API 40 · 只读', 'API 40 · view only');
+  String get api40ReadOnly => _text(
+    '已连接内置摄像头和遥测。摇杆和动作需要设备端控制适配。',
+    'Built-in camera and telemetry are available. Sticks and actions need the device-side control adapter.',
+  );
+  String get control40Fault => _text(
+    '设备控制通道故障，回中未确认。需要在设备端安全恢复控制。',
+    'Device control link fault. Neutral input is unconfirmed. Recover control on the device.',
+  );
+  String get api40JointNote => _text(
+    '关节角度来自设备遥测。此接口不报告逐关节反馈的新鲜度。',
+    'Joint angles come from the device telemetry. Per-joint feedback freshness is unavailable on this interface.',
+  );
+  String get policyConfigured => _text('策略配置', 'Policy configured');
+  String get fallenState => _text('倾倒状态', 'Fall state');
+  String get fallen => _text('检测到倾倒', 'Fall detected');
+  String get noFall => _text('未检测到倾倒', 'No fall detected');
   String get waitingForStatus =>
       _text('等待最新设备状态', 'Waiting for fresh device status');
   String get connectToDrive =>
@@ -198,8 +215,8 @@ class AppStrings {
     'Finish the Android permission prompt, then search again.',
   );
   String get bluetoothSearchNextStep => _text(
-    '可稍后再搜索，或在系统蓝牙设置里查找鸭鸭的 IP。',
-    'Try again later, or look up the duck’s IP in Android Bluetooth settings.',
+    '可稍后再搜索，或从路由器的已连接设备中查找鸭鸭的 IP。',
+    'Try again later, or look up the duck’s IP in your router’s connected devices.',
   );
   String get releaseWarning => _text(
     '舵机释放后鸭鸭可能倒下。扶稳机身，再确认卸力。',

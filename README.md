@@ -2,52 +2,52 @@
 
 Developed by haolin.
 
-An Android control app for Microduck robots. SharkDuck supports the R3 Zero running kissqy V340 mobile control and `control.128`. It connects over the local network and provides Bluetooth discovery, video, and telemetry. Install the Zero extension to use the on-screen joysticks and action buttons.
+SharkDuck is an Android app for Microduck robots. It connects over the local network and provides Bluetooth discovery, video, and telemetry.
+
+| Microduck software | Direct connection | On-screen controls |
+| --- | --- | --- |
+| kissqy V164 / control.40 / API 40 | Video and read-only telemetry through the robot's built-in services | The [API 40 control bridge](zero/control40/README.md) is included for evaluation. Deployment and physical control are pending on-robot validation. |
+| kissqy V340 / control.128 / R3 | Video and telemetry through the V340 mobile service | Install the V340 extension below. |
 
 ## Download
 
-Version 0.1.1 makes it easier to find your robot and reconnect. Both Chinese and English editions are available.
+[SharkDuck v0.1.2](https://github.com/haolin-ou/sharkduck/releases/tag/v0.1.2) is a prerelease.
 
-- [Chinese Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.1/SharkDuck-zh-release.apk)
-- [English Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.1/SharkDuck-en-release.apk)
-- [SHA-256 checksums](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.1/SHA256SUMS)
+- [Chinese Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.2/SharkDuck-zh-release.apk)
+- [English Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.2/SharkDuck-en-release.apk)
+- [SHA-256 checksums](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.2/SHA256SUMS)
 
-These optimized APKs are signed with a development key. The two editions can be installed side by side. Each opens in its own language regardless of Android's system language.
+The APKs use a development signing key and support arm64-v8a and x86_64. The editions install side by side and use their own display language.
+
+## Connect to your robot
+
+1. Connect your phone and robot to the same Wi-Fi network. You can also connect the robot to your phone's hotspot.
+2. In SharkDuck, select **Search nearby**, grant Bluetooth permissions if prompted, and tap the robot's address. Use **Enter IP manually** if discovery does not find it.
+3. Use **Last connected** to reconnect to a robot you have already reached. This address is saved on your phone and can be cleared.
+
+API 40 can connect directly to the robot's built-in service and supports nearby discovery when the robot advertises a usable IPv4 address. If your robot provides its own hotspot, join it and enter the robot's hotspot address. V340 uses 10.42.0.1 by default and offers first-time Wi-Fi setup at http://10.42.0.1:8088.
 
 ## Build the Android app
 
 Install Flutter 3.47.7, Java 17, Android SDK platforms 35 and 36, Android Build Tools 36, CMake 3.22.1, and NDK 28.2.13676358. Run these commands from the repository root.
 
-```sh
-flutter pub get
-flutter build apk --release --flavor zh --target-platform android-arm64,android-x64
-flutter build apk --release --flavor en --target-platform android-arm64,android-x64
-```
+    flutter pub get
+    flutter build apk --release --flavor zh --target-platform android-arm64,android-x64
+    flutter build apk --release --flavor en --target-platform android-arm64,android-x64
 
-The APKs are available under `build/app/outputs/flutter-apk/` as `app-zh-release.apk` and `app-en-release.apk`. The default build flavor is `zh`.
+The APKs are available under build/app/outputs/flutter-apk/ as app-zh-release.apk and app-en-release.apk. The default flavor is zh.
 
-## Connect to your robot
+## Install the V340 Zero extension
 
-1. Connect your phone and the Zero to the same Wi-Fi network. You can also connect the Zero to your phone's hotspot.
-2. In SharkDuck, select **Search nearby**, then tap the robot's address. If Android asks for Bluetooth permissions, allow them to search for nearby robots.
-3. After a successful connection, **Last connected** saves the robot's address on your phone. Tap it to reconnect and check that the device is reachable, or remove it to clear the saved address.
-4. If discovery does not find the robot, select **Enter IP manually** and enter the Zero's current local IPv4 address.
+Copy zero/install.py, zero/sharkduck_extension.py, and zero/sharkduck_timed_input.py into the same directory on the Zero. Make sure the robot is stationary and nobody is operating it before running these commands from that directory.
 
-If the Zero's own hotspot is active, join it from your phone. With the V340 mobile service installed, enter `10.42.0.1` in SharkDuck. For first-time Wi-Fi setup on that hotspot, open `http://10.42.0.1:8088` in a browser.
+    python3 -B install.py --check /opt/microduck-mobile/current
+    sudo python3 -B install.py --install
 
-If SharkDuck cannot verify which controls the device supports, check the connection and select **Check control again**. The app shows the extension installation prompt once it confirms the extension is missing.
+To restore the original V340 mobile control service, run:
 
-## Install the Zero extension
-
-Copy all three Python files from `zero/` into the same directory on the Zero and run these commands from that directory. Make sure the robot is stationary and nobody is operating it before you begin. The installer verifies the original V340 files and restarts the mobile control service.
-
-```sh
-python3 -B install.py --check /opt/microduck-mobile/current
-sudo python3 -B install.py --install
-```
-
-To restore the original V340 mobile control service, run `sudo python3 -B install.py --rollback`.
+    sudo python3 -B install.py --rollback
 
 ## Acknowledgments
 
-Thanks to [kissqy](https://github.com/kissqy/Microduck-kissqy).
+Thanks to [kissqy](https://github.com/kissqy/Microduck-kissqy). See [Third-Party Notices](THIRD_PARTY_NOTICES.md) for licenses and source references.
