@@ -42,6 +42,7 @@ class RobotSession extends ChangeNotifier {
 
   RobotConnectionState state = RobotConnectionState.disconnected;
   RobotEndpoint? endpoint;
+  String? _expectedName, _expectedSerial;
   RobotHello? hello;
   RobotStatus? status;
   RobotCapabilities capabilities = const RobotCapabilities();
@@ -155,12 +156,25 @@ class RobotSession extends ChangeNotifier {
       status?.policyEnabled == true &&
       status?.sitting != null;
 
-  Future<void> connect(RobotEndpoint target) async {
+  Future<void> connect(
+    RobotEndpoint target, {
+    String? expectedName,
+    String? expectedSerial,
+  }) async {
     if (_disposed) return;
     _asleep = false;
     endpoint = target;
+    _expectedName = expectedName;
+    _expectedSerial = expectedSerial;
     _retryCount = 0;
     await _connect(target, retry: false);
+  }
+
+  Future<void> retryConnection() async {
+    final target = endpoint;
+    if (target == null || state != RobotConnectionState.failed) return;
+    _retryCount = 0;
+    await _connect(target, retry: true);
   }
 
   Future<void> _connect(RobotEndpoint target, {required bool retry}) async {
@@ -195,6 +209,26 @@ class RobotSession extends ChangeNotifier {
     try {
       final identity = await api.connect();
       if (!_current(generation, api)) return;
+      final name = _expectedName;
+      if (name != null) {
+        if (identity.protocol == RobotProtocol.mobileV340 ||
+            (identity.protocol == RobotProtocol.api40Bridge &&
+                api is! AdaptiveRobotApi)) {
+          throw const RobotException(RobotFailure.identityMismatch);
+        }
+        final native =
+            identity.protocol == RobotProtocol.api40Bridge &&
+                api is AdaptiveRobotApi
+            ? await api.verifyNativeIdentity()
+            : identity;
+        if (!_current(generation, api)) return;
+        final serial = _expectedSerial;
+        if (native.protocol != RobotProtocol.api40 ||
+            native.hostname != name ||
+            (serial != null && native.serial != serial)) {
+          throw const RobotException(RobotFailure.identityMismatch);
+        }
+      }
       final snapshot = await api.readStatus();
       if (!_current(generation, api)) return;
       hello = identity;
@@ -207,7 +241,14 @@ class RobotSession extends ChangeNotifier {
       unawaited(_readExtras(generation, api));
     } catch (error) {
       if (!_current(generation, api)) return;
-      _loseConnection(generation, api, _failureLabel(error));
+      _loseConnection(
+        generation,
+        api,
+        _failureLabel(error),
+        retry:
+            error is! RobotException ||
+            error.kind != RobotFailure.identityMismatch,
+      );
     }
   }
 
@@ -215,6 +256,7 @@ class RobotSession extends ChangeNotifier {
 
   Future<void> disconnect() async {
     endpoint = null;
+    _expectedName = _expectedSerial = null;
     await _detach(RobotConnectionState.disconnected);
   }
 
@@ -400,8 +442,9 @@ class RobotSession extends ChangeNotifier {
   void _loseConnection(
     int generation,
     RobotApi api,
-    LocalizedAppMessage message,
-  ) {
+    LocalizedAppMessage message, {
+    bool retry = true,
+  }) {
     if (!_current(generation, api)) return;
     ++_generation;
     _api = null;
@@ -415,7 +458,7 @@ class RobotSession extends ChangeNotifier {
     _notify();
 
     final target = endpoint;
-    if (target == null || _asleep) return;
+    if (!retry || target == null || _asleep) return;
     final delay = Duration(
       milliseconds: min(4000, 700 * (1 << min(3, _retryCount++))),
     );

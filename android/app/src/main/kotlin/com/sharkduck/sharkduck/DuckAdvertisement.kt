@@ -14,12 +14,26 @@ internal object DuckAdvertisement {
         RegexOption.IGNORE_CASE,
     )
 
+    fun isNative(serviceUuids: Collection<UUID>) = SERVICE_UUID in serviceUuids
+
+    fun hasCompleteName(data: ByteArray): Boolean {
+        var index = 0
+        while (index < data.size) {
+            val length = data[index].toInt() and 0xff
+            val end = index + 1 + length
+            if (length == 0 || end > data.size) return false
+            if ((data[index + 1].toInt() and 0xff) == 0x09) return length > 1
+            index = end
+        }
+        return false
+    }
+
     fun candidate(
         localName: String?,
         serviceUuids: Collection<UUID>,
         manufacturerData: ByteArray?,
     ): String? {
-        if (SERVICE_UUID in serviceUuids && manufacturerData != null) {
+        if (isNative(serviceUuids) && manufacturerData != null) {
             wireAddress(manufacturerData)?.let { return it }
         }
         val name = localName?.trim() ?: return null

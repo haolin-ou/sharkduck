@@ -189,6 +189,7 @@ class Api40Session {
     );
     return RobotHello(
       hostname: _hostname!,
+      serial: safeString(producer['serial']),
       version: _version ?? 'API 40',
       setupHotspot: false,
       protocol: RobotProtocol.api40,

@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sharkduck/app_strings.dart';
+import 'package:sharkduck/ble_provisioning.dart';
 import 'package:sharkduck/discovery.dart';
 import 'package:sharkduck/language_preference.dart';
 import 'package:sharkduck/main.dart';
@@ -18,6 +19,7 @@ import 'package:sharkduck/touch_controls.dart';
 void main() {
   _testLocales();
   _testLanguageSettings();
+  _testBluetoothProvisioning();
   for (final language in AppLanguage.values) {
     testWidgets(
       '${language.name} API 40 bridge fault keeps telemetry and disables controls',
@@ -137,24 +139,7 @@ void main() {
   final captureDir = Platform.environment['SHARKDUCK_SCREENSHOTS'];
   if (captureDir != null) {
     testWidgets('capture rendered Flutter dashboard preview', (tester) async {
-      if (Platform.isWindows &&
-          File(r'C:\Windows\Fonts\msyh.ttc').existsSync()) {
-        final font = File(r'C:\Windows\Fonts\msyh.ttc').readAsBytesSync();
-        await tester.runAsync(() async {
-          final loader = FontLoader('Roboto');
-          loader.addFont(Future.value(ByteData.sublistView(font)));
-          await loader.load();
-        });
-      }
-      final icons = Platform.environment['SHARKDUCK_MATERIAL_ICONS'];
-      if (icons != null) {
-        final bytes = File(icons).readAsBytesSync();
-        await tester.runAsync(() async {
-          final loader = FontLoader('MaterialIcons');
-          loader.addFont(Future.value(ByteData.sublistView(bytes)));
-          await loader.load();
-        });
-      }
+      await _loadPreviewFonts(tester);
       final harness = _Harness();
       await harness.open(tester, const Size(920, 560));
       await _capture(tester, captureDir, 'flutter-preview-disconnected.png');
@@ -526,6 +511,26 @@ void main() {
   });
 }
 
+Future<void> _loadPreviewFonts(WidgetTester tester) async {
+  if (Platform.isWindows && File(r'C:\Windows\Fonts\msyh.ttc').existsSync()) {
+    final font = File(r'C:\Windows\Fonts\msyh.ttc').readAsBytesSync();
+    await tester.runAsync(() async {
+      final loader = FontLoader('Roboto');
+      loader.addFont(Future.value(ByteData.sublistView(font)));
+      await loader.load();
+    });
+  }
+  final icons = Platform.environment['SHARKDUCK_MATERIAL_ICONS'];
+  if (icons != null) {
+    final bytes = File(icons).readAsBytesSync();
+    await tester.runAsync(() async {
+      final loader = FontLoader('MaterialIcons');
+      loader.addFont(Future.value(ByteData.sublistView(bytes)));
+      await loader.load();
+    });
+  }
+}
+
 Future<void> _capture(WidgetTester tester, String folder, String name) async {
   final node = tester.renderObject<RenderRepaintBoundary>(
     find.byKey(const Key('preview-boundary')),
@@ -548,6 +553,7 @@ class _Harness {
   final video = _TestVideo();
   final samples = StreamController<RobotStatus>.broadcast(sync: true);
   DeviceDiscovery discovery = const _NoNearbyRobots();
+  BleProvisioner? bleProvisioner;
   RecentDeviceStore? recentStore;
   LanguagePreferenceStore? languageStore;
   final connectedEndpoints = <RobotEndpoint>[];
@@ -593,6 +599,7 @@ class _Harness {
               languageStore ?? const AndroidLanguagePreferenceStore(),
           apiFactory: (endpoint) => _TestRobot(endpoint, this),
           discovery: discovery,
+          bleProvisioner: bleProvisioner,
           recentDeviceStore: recentStore,
           videoFactory: () => video,
         ),
@@ -1541,6 +1548,512 @@ void _testLocales() {
         expect(tester.takeException(), isNull);
       },
     );
+  }
+}
+
+void _testBluetoothProvisioning() {
+  for (final language in AppLanguage.values) {
+    testWidgets(
+      '${language.name} configures an explicitly selected anonymous duck and verifies LAN before remembering',
+      (tester) async {
+        final captureDir = Platform.environment['SHARKDUCK_PROVISIONING_SHOTS'];
+        if (captureDir != null) await _loadPreviewFonts(tester);
+        final ble = _ProvisioningFixture();
+        final recent = _RecentStore();
+        final harness = _Harness(language: language)
+          ..discovery = const _ProvisionableDiscovery()
+          ..bleProvisioner = ble
+          ..recentStore = recent
+          ..connectRobot = _provisioningHello;
+        final firstStatus = Completer<RobotStatus>();
+        harness.readRobotStatus = () => firstStatus.future;
+        await harness.open(tester, const Size(360, 640));
+        await _tapControl(tester, 'search-nearby');
+        expect(find.byKey(const Key('ble-device-fixture-a')), findsOneWidget);
+        expect(find.byKey(const Key('ble-device-fixture-b')), findsOneWidget);
+        expect(ble.opens, isEmpty);
+        await _tapControl(tester, 'ble-device-fixture-b');
+        expect(ble.opens, ['fixture-b']);
+        expect(ble.session.pins, isEmpty);
+        if (captureDir != null) {
+          await _capture(
+            tester,
+            captureDir,
+            'provisioning-${language.name}-consent.png',
+          );
+        }
+        await tester.enterText(find.byKey(const Key('ble-pin')), '034679');
+        await tester.pump();
+        expect(ble.session.pins, isEmpty);
+        final authorize = find.byKey(const Key('ble-authenticate'));
+        expect(tester.widget<FilledButton>(authorize).onPressed, isNull);
+        expect(
+          find.textContaining(
+            language == AppLanguage.zh ? '明文传输' : 'clear text',
+          ),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('ble-cleartext-consent')), findsOneWidget);
+        expect(find.byKey(const Key('ble-wifi-password')), findsNothing);
+        await _tapControl(tester, 'ble-cleartext-consent');
+        await _tapControl(tester, 'ble-authenticate');
+        expect(ble.session.pins, ['034679']);
+        expect(harness.connections, 0);
+
+        await _tapControl(tester, 'ble-wifi-scan');
+        expect(ble.session.scans, 1);
+        final ssid = find.byKey(const Key('ble-wifi-ssid'));
+        final password = find.byKey(const Key('ble-wifi-password'));
+        await tester.ensureVisible(ssid);
+        await tester.enterText(ssid, 'Fixture private');
+        await tester.pump();
+        await tester.ensureVisible(password);
+        await tester.enterText(password, 'Fixture-only-4811');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 230);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(password).obscureText, isTrue);
+        final join = find.byKey(const Key('ble-wifi-join'));
+        final provisioningScroll = find
+            .descendant(
+              of: find.byType(ListView).last,
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          join,
+          90,
+          scrollable: provisioningScroll,
+        );
+        await tester.pumpAndSettle();
+        expect(join.hitTestable(), findsOneWidget);
+        if (captureDir != null) {
+          await _capture(
+            tester,
+            captureDir,
+            'provisioning-${language.name}-small-screen.png',
+          );
+        }
+        await _tapControl(tester, 'ble-wifi-join', settle: false);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(ble.session.joins, [('Fixture private', 'Fixture-only-4811')]);
+        expect(recent.saves, isEmpty);
+        expect(harness.frames, isEmpty);
+        tester.view.resetViewInsets();
+        await tester.pump();
+        firstStatus.complete(_readyStatus());
+        await tester.pumpAndSettle();
+        expect(harness.connectedEndpoints, [_provisioningEndpoint]);
+        expect(recent.saves.map((entry) => entry.endpoint), [
+          _provisioningEndpoint,
+        ]);
+        expect(find.byKey(const Key('ble-pin')), findsNothing);
+        expect(find.byKey(const Key('ble-wifi-password')), findsNothing);
+        expect(ble.session.closed, isTrue);
+      },
+    );
+  }
+
+  testWidgets(
+    'a same-name same-serial V340 LAN endpoint cannot replace a BLE-selected API 40 robot',
+    (tester) async {
+      final ble = _ProvisioningFixture()
+        ..session.status = BleWifiStatus(
+          state: 'connected',
+          ssid: 'Fixture private',
+          endpoint: _provisioningEndpoint,
+        );
+      final recent = _RecentStore();
+      var statusReads = 0;
+      final harness = _Harness(language: AppLanguage.en)
+        ..discovery = const _ProvisionableDiscovery()
+        ..bleProvisioner = ble
+        ..recentStore = recent;
+      harness.connectRobot = () async => const RobotHello(
+        hostname: 'fixture-duck',
+        serial: 'fixture-serial',
+        version: '1.0.340',
+        setupHotspot: false,
+        protocol: RobotProtocol.mobileV340,
+      );
+      harness.readRobotStatus = () async {
+        statusReads++;
+        return _readyStatus();
+      };
+      await harness.open(tester, const Size(400, 740));
+      await _tapControl(tester, 'search-nearby');
+      await _tapControl(tester, 'ble-device-fixture-a');
+      await _factoryPin(tester);
+      await _tapControl(tester, 'ble-connect-current');
+      expect(harness.connectedEndpoints, [_provisioningEndpoint]);
+      expect(statusReads, 0);
+      expect(recent.saves, isEmpty);
+      expect(find.text('Robot online'), findsNothing);
+      expect(harness.frames, isEmpty);
+    },
+  );
+
+  testWidgets('an unverified saved Wi-Fi profile still requires its password', (
+    tester,
+  ) async {
+    final ble = _ProvisioningFixture();
+    final harness = _Harness(language: AppLanguage.en)
+      ..discovery = const _ProvisionableDiscovery()
+      ..bleProvisioner = ble;
+    await harness.open(tester, const Size(430, 800));
+    await _tapControl(tester, 'search-nearby');
+    await _tapControl(tester, 'ble-device-fixture-a');
+    await _factoryPin(tester);
+    await _tapControl(tester, 'ble-wifi-scan');
+    await _press(tester, 'Fixture saved');
+    final join = find.byKey(const Key('ble-wifi-join'));
+    expect(tester.widget<FilledButton>(join).onPressed, isNull);
+    final password = find.byKey(const Key('ble-wifi-password'));
+    await tester.ensureVisible(password);
+    await tester.enterText(password, 'Fixture-only-6611');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(join).onPressed, isNotNull);
+    expect(ble.session.joins, isEmpty);
+    expect(harness.connections, 0);
+  });
+
+  testWidgets(
+    'an explicit Wi-Fi timeout can retry on the same GATT link with a newly entered password',
+    (tester) async {
+      final ble = _ProvisioningFixture();
+      final typedTimeout = BleProvisioningFailure.values.firstWhere(
+        (kind) => kind.name == 'joinTimedOut',
+        orElse: () => BleProvisioningFailure.timedOut,
+      );
+      ble.session.joinFailure = BleProvisioningException(typedTimeout);
+      final harness = _Harness(language: AppLanguage.en)
+        ..discovery = const _ProvisionableDiscovery()
+        ..bleProvisioner = ble
+        ..connectRobot = _provisioningHello;
+      await harness.open(tester, const Size(430, 800));
+      await _tapControl(tester, 'search-nearby');
+      await _tapControl(tester, 'ble-device-fixture-a');
+      await _factoryPin(tester);
+      final ssid = find.byKey(const Key('ble-wifi-ssid'));
+      final password = find.byKey(const Key('ble-wifi-password'));
+      await tester.ensureVisible(ssid);
+      await tester.enterText(ssid, 'Fixture private');
+      await tester.ensureVisible(password);
+      await tester.enterText(password, 'Fixture-only-7130');
+      await tester.pumpAndSettle();
+      await _tapControl(tester, 'ble-wifi-join');
+      expect(ble.session.joins, [('Fixture private', 'Fixture-only-7130')]);
+      expect(ble.session.closed, isFalse);
+      expect(find.byKey(const Key('ble-check-wifi')), findsNothing);
+      expect(tester.widget<TextField>(password).controller!.text, isEmpty);
+      expect(harness.connections, 0);
+
+      ble.session.joinFailure = null;
+      await tester.enterText(password, 'Fixture-only-8742');
+      await tester.pumpAndSettle();
+      await _tapControl(tester, 'ble-wifi-join');
+      expect(ble.session.joins, [
+        ('Fixture private', 'Fixture-only-7130'),
+        ('Fixture private', 'Fixture-only-8742'),
+      ]);
+      expect(ble.opens, ['fixture-a']);
+      expect(harness.connectedEndpoints, [_provisioningEndpoint]);
+    },
+  );
+
+  testWidgets(
+    'an unknown join stays in verification until the user abandons it',
+    (tester) async {
+      final ble = _ProvisioningFixture();
+      ble.session.joinFailure = const BleProvisioningException(
+        BleProvisioningFailure.noAddress,
+      );
+      final harness = _Harness(language: AppLanguage.en)
+        ..discovery = const _ProvisionableDiscovery()
+        ..bleProvisioner = ble;
+      await harness.open(tester, const Size(430, 800));
+      await _tapControl(tester, 'search-nearby');
+      await _tapControl(tester, 'ble-device-fixture-a');
+      await _factoryPin(tester);
+      final ssid = find.byKey(const Key('ble-wifi-ssid'));
+      await tester.ensureVisible(ssid);
+      await tester.enterText(ssid, 'Fixture open');
+      await tester.pumpAndSettle();
+      await _tapControl(tester, 'ble-wifi-join');
+      expect(ble.session.joins, [('Fixture open', null)]);
+      expect(find.byKey(const Key('ble-wifi-join')), findsNothing);
+      await _tapControl(tester, 'ble-check-wifi');
+      expect(ble.session.joins, [('Fixture open', null)]);
+      expect(harness.connections, 0);
+
+      await _tapControl(tester, 'ble-abandon-join');
+      expect(find.byKey(const Key('ble-wifi-join')), findsOneWidget);
+      expect(ble.session.joins, [('Fixture open', null)]);
+    },
+  );
+
+  testWidgets(
+    'stock BLE credential consent is required even when prior bonding is indicated',
+    (tester) async {
+      final ble = _ProvisioningFixture()..session.bonded = true;
+      final harness = _Harness(language: AppLanguage.en)
+        ..discovery = const _ProvisionableDiscovery()
+        ..bleProvisioner = ble;
+      await harness.open(tester, const Size(430, 800));
+      await _tapControl(tester, 'search-nearby');
+      await _tapControl(tester, 'ble-device-fixture-a');
+      await _tapControl(tester, 'ble-factory-pin');
+      final authenticate = find.byKey(const Key('ble-authenticate'));
+      expect(tester.widget<FilledButton>(authenticate).onPressed, isNull);
+      expect(find.textContaining('clear text'), findsOneWidget);
+      expect(ble.session.pins, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'wrong LAN identity cannot become the connected or recent device',
+    (tester) async {
+      final ble = _ProvisioningFixture()
+        ..session.status = BleWifiStatus(
+          state: 'connected',
+          ssid: 'Fixture private',
+          endpoint: _provisioningEndpoint,
+        );
+      final recent = _RecentStore();
+      var statusReads = 0;
+      final harness = _Harness(language: AppLanguage.en)
+        ..discovery = const _ProvisionableDiscovery()
+        ..bleProvisioner = ble
+        ..recentStore = recent;
+      harness.connectRobot = () async => const RobotHello(
+        hostname: 'fixture-duck',
+        serial: 'different-lan-serial',
+        protocol: RobotProtocol.api40,
+        version: '40',
+        setupHotspot: false,
+      );
+      harness.readRobotStatus = () async {
+        statusReads++;
+        return _readyStatus();
+      };
+      await harness.open(tester, const Size(400, 740));
+      await _tapControl(tester, 'search-nearby');
+      await _tapControl(tester, 'ble-device-fixture-a');
+      await _factoryPin(tester);
+      await _tapControl(tester, 'ble-connect-current');
+      expect(harness.connectedEndpoints, [_provisioningEndpoint]);
+      expect(statusReads, 0);
+      expect(recent.saves, isEmpty);
+      expect(find.text('Robot online'), findsNothing);
+      expect(harness.frames, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'BLE loss after Wi-Fi submission requires explicit same-device verification without PSK resend',
+    (tester) async {
+      final ble = _ProvisioningFixture();
+      ble.session.joinFailure = const BleProvisioningException(
+        BleProvisioningFailure.disconnected,
+      );
+      final rejoined = _ProvisioningSessionFixture()
+        ..status = BleWifiStatus(
+          state: 'connected',
+          ssid: 'Fixture private',
+          endpoint: _provisioningEndpoint,
+        );
+      ble.nextSession = rejoined;
+      final harness = _Harness(language: AppLanguage.en)
+        ..discovery = const _ProvisionableDiscovery()
+        ..bleProvisioner = ble
+        ..recentStore = _RecentStore()
+        ..connectRobot = _provisioningHello;
+      await harness.open(tester, const Size(430, 800));
+      await _tapControl(tester, 'search-nearby');
+      await _tapControl(tester, 'ble-device-fixture-a');
+      await _factoryPin(tester);
+      final ssid = find.byKey(const Key('ble-wifi-ssid'));
+      final password = find.byKey(const Key('ble-wifi-password'));
+      await tester.ensureVisible(ssid);
+      await tester.enterText(ssid, 'Fixture private');
+      await tester.ensureVisible(password);
+      await tester.enterText(password, 'Fixture-only-3199');
+      await tester.pumpAndSettle();
+      await _tapControl(tester, 'ble-wifi-join');
+      expect(find.text('Bluetooth disconnected.'), findsOneWidget);
+      expect(ble.session.joins, [('Fixture private', 'Fixture-only-3199')]);
+      expect(find.byKey(const Key('ble-wifi-password')), findsNothing);
+      expect(harness.connections, 0);
+      expect(ble.opens, ['fixture-a']);
+
+      await _tapControl(tester, 'ble-reconnect');
+      expect(rejoined.pins, isEmpty);
+      expect(harness.connections, 0);
+      expect(find.byKey(const Key('ble-wifi-password')), findsNothing);
+      await _factoryPin(tester);
+      expect(ble.opens, ['fixture-a', 'fixture-a']);
+      expect(rejoined.pins, ['000000']);
+      expect(rejoined.joins, isEmpty);
+      expect(harness.connectedEndpoints, [_provisioningEndpoint]);
+      expect(find.text('Robot online'), findsOneWidget);
+      expect(harness.frames, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'cancelled GATT join cannot connect when its old result arrives',
+    (tester) async {
+      final ble = _ProvisioningFixture();
+      final late = Completer<BleWifiStatus>();
+      ble.session.pendingJoin = late;
+      final recent = _RecentStore();
+      final harness = _Harness()
+        ..discovery = const _ProvisionableDiscovery()
+        ..bleProvisioner = ble
+        ..recentStore = recent;
+      await harness.open(tester, const Size(400, 740));
+      await _tapControl(tester, 'search-nearby');
+      await _tapControl(tester, 'ble-device-fixture-a');
+      await _factoryPin(tester);
+      final ssid = find.byKey(const Key('ble-wifi-ssid'));
+      await tester.ensureVisible(ssid);
+      await tester.enterText(ssid, 'Fixture open');
+      await tester.pumpAndSettle();
+      await _tapControl(tester, 'ble-wifi-join', settle: false);
+      expect(ble.session.joins, [('Fixture open', null)]);
+      await _tapControl(tester, 'ble-cancel');
+      late.complete(
+        BleWifiStatus(
+          state: 'connected',
+          ssid: 'Fixture open',
+          endpoint: _provisioningEndpoint,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(harness.connections, 0);
+      expect(recent.saves, isEmpty);
+      expect(ble.session.closed, isTrue);
+      expect(find.byKey(const Key('ble-wifi-password')), findsNothing);
+    },
+  );
+}
+
+Future<void> _factoryPin(WidgetTester tester) async {
+  await _tapControl(tester, 'ble-cleartext-consent');
+  await _tapControl(tester, 'ble-factory-pin');
+  await _tapControl(tester, 'ble-authenticate');
+}
+
+Future<RobotHello> _provisioningHello() async => const RobotHello(
+  hostname: 'fixture-duck',
+  serial: 'fixture-serial',
+  version: '40',
+  setupHotspot: false,
+  protocol: RobotProtocol.api40,
+);
+
+final _provisioningEndpoint = RobotEndpoint.parse('192.168.71.42');
+
+class _ProvisionableDiscovery implements ProvisionableDeviceDiscovery {
+  const _ProvisionableDiscovery();
+
+  @override
+  Future<List<RobotEndpoint>> scan() async => const [];
+
+  @override
+  Future<List<BleRobotCandidate>> scanRobots() async => const [
+    BleRobotCandidate(id: 'fixture-a', name: 'fixture-duck'),
+    BleRobotCandidate(id: 'fixture-b'),
+  ];
+
+  @override
+  Future<void> cancel() async {}
+}
+
+class _ProvisioningFixture implements BleProvisioner {
+  final opens = <String>[];
+  final session = _ProvisioningSessionFixture();
+  _ProvisioningSessionFixture? nextSession, _active;
+
+  @override
+  Future<BleProvisioningSession> open(BleRobotCandidate candidate) async {
+    opens.add(candidate.id);
+    final link = opens.length == 1 ? session : nextSession ?? session;
+    _active = link;
+    return link;
+  }
+
+  @override
+  Future<void> cancel() async => _active?.close();
+}
+
+class _ProvisioningSessionFixture implements BleProvisioningSession {
+  final pins = <String>[];
+  final joins = <(String, String?)>[];
+  int scans = 0;
+  bool closed = false;
+  bool bonded = false;
+  BleWifiStatus status = const BleWifiStatus(state: 'disconnected');
+  Completer<BleWifiStatus>? pendingJoin;
+  BleProvisioningException? joinFailure;
+
+  @override
+  bool get encryptionVerified => bonded;
+
+  @override
+  Future<BleRobotIdentity> authenticate(String pin) async {
+    pins.add(pin);
+    return const BleRobotIdentity(
+      name: 'fixture-duck',
+      serial: 'fixture-serial',
+    );
+  }
+
+  @override
+  Future<BleWifiStatus> wifiStatus() async => status;
+
+  @override
+  Future<List<BleWifiNetwork>> scanNetworks() async {
+    scans++;
+    return const [
+      BleWifiNetwork(
+        ssid: 'Fixture open',
+        security: 'open',
+        signal: 89,
+        saved: false,
+      ),
+      BleWifiNetwork(
+        ssid: 'Fixture saved',
+        security: 'wpa_psk',
+        signal: 82,
+        saved: true,
+      ),
+      BleWifiNetwork(
+        ssid: 'Fixture private',
+        security: 'wpa_psk',
+        signal: 74,
+        saved: false,
+      ),
+    ];
+  }
+
+  @override
+  Future<BleWifiStatus> joinNetwork(String ssid, String? password) async {
+    joins.add((ssid, password));
+    if (joinFailure case final failure?) throw failure;
+    final pending = pendingJoin;
+    return pending == null
+        ? BleWifiStatus(
+            state: 'connected',
+            ssid: ssid,
+            endpoint: _provisioningEndpoint,
+          )
+        : await pending.future;
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
   }
 }
 

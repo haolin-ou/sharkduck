@@ -84,12 +84,14 @@ class RobotHello {
     required this.hostname,
     required this.version,
     required this.setupHotspot,
+    this.serial,
     this.protocol = RobotProtocol.mobileV340,
   });
 
   final RobotProtocol protocol;
   final String hostname;
   final String version;
+  final String? serial;
   final bool setupHotspot;
 }
 
@@ -356,6 +358,7 @@ enum RobotFailure {
   unavailable,
   unauthorized,
   invalidResponse,
+  identityMismatch,
   rejected,
 }
 
@@ -374,6 +377,7 @@ class RobotException implements Exception {
     RobotFailure.unavailable => strings.robotUnreachable,
     RobotFailure.unauthorized => strings.sessionExpired,
     RobotFailure.invalidResponse => strings.incompatibleResponse,
+    RobotFailure.identityMismatch => strings.bleIdentityMismatch,
     RobotFailure.rejected => strings.requestRejected,
   };
 

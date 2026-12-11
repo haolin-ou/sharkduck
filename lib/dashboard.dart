@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_strings.dart';
+import 'ble_provisioning.dart';
+import 'ble_provisioning_page.dart';
 import 'dashboard_theme.dart';
 import 'discovery.dart';
 import 'language_preference.dart';
@@ -24,6 +26,7 @@ class Dashboard extends StatefulWidget {
     required this.discovery,
     this.recentDeviceStore = const AndroidRecentDeviceStore(),
     this.videoFactory,
+    this.bleProvisioner,
     this.strings = AppStrings.zh,
     this.languagePreference = LanguagePreference.system,
     this.onSelectLanguage,
@@ -32,6 +35,7 @@ class Dashboard extends StatefulWidget {
   final DeviceDiscovery discovery;
   final RecentDeviceStore recentDeviceStore;
   final RobotVideo Function()? videoFactory;
+  final BleProvisioner? bleProvisioner;
   final AppStrings strings;
   final LanguagePreference languagePreference;
   final Future<void> Function(LanguagePreference)? onSelectLanguage;
@@ -56,6 +60,8 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   bool scanning = false, head = false, longCall = false;
   Offset left = Offset.zero, right = Offset.zero;
   List<RobotEndpoint> candidates = const [];
+  List<BleRobotCandidate> bleCandidates = const [];
+  bool _provisioning = false;
   LocalizedAppMessage? _setupError;
   _ScanNotice? _scanNotice;
   bool _recentStorageError = false;
@@ -272,7 +278,39 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> connect([RobotEndpoint? selected]) async {
+  Future<void> _provision(BleRobotCandidate candidate, String label) async {
+    final provisioner = widget.bleProvisioner;
+    if (provisioner == null ||
+        _provisioning ||
+        connected ||
+        connecting ||
+        scanning) {
+      return;
+    }
+    _cancelFailedRetry();
+    _provisioning = true;
+    try {
+      final handoff = await Navigator.of(context).push<BleSetupResult>(
+        MaterialPageRoute(
+          builder: (_) => BleProvisioningPage(
+            candidate: candidate,
+            label: label,
+            provisioner: provisioner,
+          ),
+        ),
+      );
+      if (mounted && handoff != null) {
+        await connect(handoff.endpoint, handoff.identity);
+      }
+    } finally {
+      _provisioning = false;
+    }
+  }
+
+  Future<void> connect([
+    RobotEndpoint? selected,
+    BleRobotIdentity? expected,
+  ]) async {
     if (connecting) return;
     RobotEndpoint target;
     try {
@@ -290,10 +328,15 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     _setupError = null;
     _scanNotice = null;
     candidates = const [];
+    bleCandidates = const [];
     if (selected == null) {
       address.text = target.port == 8091 ? target.host : target.toString();
     }
-    await session.connect(target);
+    await session.connect(
+      target,
+      expectedName: expected?.name,
+      expectedSerial: expected?.serial,
+    );
   }
 
   void editAddress(String _) {
@@ -319,12 +362,26 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     scanning = true;
     _scanNotice = null;
     candidates = const [];
+    bleCandidates = const [];
     refreshView();
     try {
-      final result = await widget.discovery.scan();
-      if (!mounted || generation != scanGeneration) return;
-      candidates = result;
-      if (result.isEmpty) _scanNotice = _ScanNotice.empty;
+      final discovery = widget.discovery;
+      if (discovery is ProvisionableDeviceDiscovery) {
+        final result = await discovery.scanRobots();
+        if (!mounted || generation != scanGeneration) return;
+        candidates = {for (final candidate in result) ?candidate.endpoint}
+            .toList();
+        bleCandidates = result
+            .where((candidate) => candidate.endpoint == null)
+            .toList();
+      } else {
+        final result = await discovery.scan();
+        if (!mounted || generation != scanGeneration) return;
+        candidates = result;
+      }
+      if (candidates.isEmpty && bleCandidates.isEmpty) {
+        _scanNotice = _ScanNotice.empty;
+      }
     } on PlatformException catch (error) {
       if (!mounted || generation != scanGeneration) return;
       _scanNotice = switch (error.code) {

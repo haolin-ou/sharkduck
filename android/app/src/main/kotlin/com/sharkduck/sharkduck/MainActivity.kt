@@ -2,6 +2,7 @@ package com.sharkduck.sharkduck
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
@@ -16,10 +17,27 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import java.util.UUID
 
 class MainActivity : FlutterActivity() {
     private val handler = Handler(Looper.getMainLooper())
-    private val results = linkedSetOf<String>()
+    private val results = linkedMapOf<BluetoothDevice, NearbyRobot>()
+    private var provisioning: DuckProvisioningGatt? = null
+    private var richScan = false
+
+    private data class NearbyRobot(
+        val id: String,
+        val name: String?,
+        val address: String?,
+        val native: Boolean,
+        val connectable: Boolean,
+        val nameComplete: Boolean,
+    ) {
+        fun payload() = mapOf(
+            "id" to id, "name" to name, "address" to address,
+            "native" to native, "connectable" to connectable, "nameComplete" to nameComplete,
+        )
+    }
     private var pending: MethodChannel.Result? = null
     private var scanner: BluetoothLeScanner? = null
     private var callback: ScanCallback? = null
@@ -31,7 +49,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(engine.dartExecutor.binaryMessenger, "sharkduck/discovery")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "scan" -> requestScan(result)
+                    "scan", "scanRobots" -> requestScan(result, call.method == "scanRobots")
                     "cancel" -> {
                         finishScan()
                         result.success(null)
@@ -40,6 +58,29 @@ class MainActivity : FlutterActivity() {
                 }
             }
         val messenger = engine.dartExecutor.binaryMessenger
+        val provisioningChannel = MethodChannel(messenger, "sharkduck/ble-provisioning")
+        val gatt = DuckProvisioningGatt(this, handler, provisioningChannel)
+        provisioning = gatt
+        provisioningChannel.setMethodCallHandler { call, result ->
+            val link = call.argument<Int>("link")
+            if (link == null) {
+                result.error("unavailable", null, null)
+                return@setMethodCallHandler
+            }
+            when (call.method) {
+                "open" -> openCandidate(gatt, call.argument<String>("candidate"), link, result)
+                "write" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (bytes == null) result.error("unavailable", null, null)
+                    else gatt.write(link, bytes, result)
+                }
+                "close" -> {
+                    gatt.close(link)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
         val settings = getSharedPreferences("settings", Context.MODE_PRIVATE)
         MethodChannel(
             messenger,
@@ -99,8 +140,32 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun requestScan(result: MethodChannel.Result) {
+    @SuppressLint("MissingPermission")
+    private fun openCandidate(
+        gatt: DuckProvisioningGatt, id: String?, link: Int, result: MethodChannel.Result,
+    ) {
         if (pending != null || waitingForPermission) {
+            result.error("busy", null, null)
+            return
+        }
+        val candidate = results.entries.firstOrNull { it.value.id == id }
+        if (candidate == null || !candidate.value.native || !candidate.value.connectable) {
+            result.error("unavailable", null, null)
+            return
+        }
+        try {
+            val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+            if (adapter?.isEnabled != true) result.error("disabled", null, null)
+            else gatt.open(candidate.key, link, result)
+        } catch (_: SecurityException) {
+            result.error("permission", null, null)
+        } catch (_: IllegalStateException) {
+            result.error("disabled", null, null)
+        }
+    }
+
+    private fun requestScan(result: MethodChannel.Result, rich: Boolean) {
+        if (pending != null || waitingForPermission || provisioning?.isOpen == true) {
             result.error("busy", null, null)
             return
         }
@@ -109,6 +174,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         pending = result
+        richScan = rich
         results.clear()
         val required = if (Build.VERSION.SDK_INT >= 31) {
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -204,13 +270,31 @@ class MainActivity : FlutterActivity() {
 
     private fun record(observer: ScanCallback, result: ScanResult) {
         val advertisement = result.scanRecord ?: return
+        val uuids = advertisement.serviceUuids.orEmpty().map { it.uuid }
         val ip = DuckAdvertisement.candidate(
             localName = advertisement.deviceName,
-            serviceUuids = advertisement.serviceUuids.orEmpty().map { it.uuid },
+            serviceUuids = uuids,
             manufacturerData = advertisement.getManufacturerSpecificData(DuckAdvertisement.MANUFACTURER_ID),
-        ) ?: return
+        )
+        val native = DuckAdvertisement.isNative(uuids)
+        if (ip == null && !native) return
+        val name = advertisement.deviceName?.trim()?.takeIf {
+            it.isNotEmpty() && it.length <= 160 && it.none(Char::isISOControl)
+        }
+        val complete = name != null && DuckAdvertisement.hasCompleteName(advertisement.bytes)
+        val connectable = Build.VERSION.SDK_INT < 26 || result.isConnectable
         handler.post {
-            if (callback === observer && results.size < 32) results.add(ip)
+            if (callback !== observer) return@post
+            val previous = results[result.device]
+            if (previous == null && results.size >= 32) return@post
+            results[result.device] = NearbyRobot(
+                id = previous?.id ?: UUID.randomUUID().toString(),
+                name = if (!complete && previous?.nameComplete == true) previous.name else name ?: previous?.name,
+                address = ip,
+                native = native,
+                connectable = connectable,
+                nameComplete = complete || previous?.nameComplete == true,
+            )
         }
     }
 
@@ -231,16 +315,24 @@ class MainActivity : FlutterActivity() {
         scanner = null
         val request = pending
         pending = null
-        if (code == null) request?.success(results.toList()) else request?.error(code, null, null)
-        results.clear()
+        if (code == null) {
+            if (richScan) request?.success(results.values.map(NearbyRobot::payload))
+            else request?.success(results.values.mapNotNull { it.address }.distinct())
+        } else {
+            results.clear()
+            request?.error(code, null, null)
+        }
     }
 
     override fun onStop() {
+        provisioning?.close()
         if (!waitingForPermission) finishScan()
         super.onStop()
     }
 
     override fun onDestroy() {
+        provisioning?.close()
+        results.clear()
         finishScan()
         super.onDestroy()
     }

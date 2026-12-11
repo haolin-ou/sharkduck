@@ -106,10 +106,10 @@ extension _DashboardPanels on _DashboardState {
       children: [
         if (failed) ...[
           Text(strings.connectionNextStep, style: secondaryText),
-          if (session.endpoint case final target?)
+          if (session.endpoint != null)
             TextButton.icon(
               key: const Key('retry-connection'),
-              onPressed: () => connect(target),
+              onPressed: session.retryConnection,
               icon: const Icon(Icons.refresh),
               label: Text(strings.retryConnection),
             ),
@@ -171,7 +171,7 @@ extension _DashboardPanels on _DashboardState {
             ),
           ),
         ),
-      if (candidates.isNotEmpty) ...[
+      if (candidates.isNotEmpty || bleCandidates.isNotEmpty) ...[
         const SizedBox(height: 4),
         Text(strings.nearbyPickDevice, style: secondaryText),
         for (final candidate in candidates)
@@ -183,6 +183,32 @@ extension _DashboardPanels on _DashboardState {
             trailing: const Icon(Icons.chevron_right),
             enabled: !connecting,
             onTap: () => connect(candidate),
+          ),
+        for (final (ordinal, candidate) in bleCandidates.indexed)
+          ListTile(
+            key: ValueKey('ble-device-${candidate.id}'),
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.bluetooth_searching),
+            title: Text(candidate.name ?? strings.bleUnnamed(ordinal + 1)),
+            subtitle: Text(
+              candidate.connectable
+                  ? strings.bleNeedsNetwork
+                  : strings.bleDeviceBusy,
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            enabled:
+                !connecting &&
+                candidate.connectable &&
+                widget.bleProvisioner != null,
+            onTap:
+                !connecting &&
+                    candidate.connectable &&
+                    widget.bleProvisioner != null
+                ? () => _provision(
+                    candidate,
+                    candidate.name ?? strings.bleUnnamed(ordinal + 1),
+                  )
+                : null,
           ),
       ],
       if (recentDevice case final device?) ...[

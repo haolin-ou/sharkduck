@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'app_strings.dart';
+import 'ble_provisioning.dart';
+import 'ble_provisioning_platform.dart';
 import 'dashboard.dart';
 import 'dashboard_theme.dart';
 import 'discovery.dart';
@@ -21,6 +23,7 @@ class SharkDuckApp extends StatefulWidget {
     this.discovery,
     this.recentDeviceStore,
     this.videoFactory,
+    this.bleProvisioner,
     this.language,
     this.languagePreferenceStore = const AndroidLanguagePreferenceStore(),
   });
@@ -30,6 +33,7 @@ class SharkDuckApp extends StatefulWidget {
   final RecentDeviceStore? recentDeviceStore;
   final RobotVideo Function()? videoFactory;
   final AppLanguage? language;
+  final BleProvisioner? bleProvisioner;
   final LanguagePreferenceStore languagePreferenceStore;
 
   @override
@@ -38,6 +42,7 @@ class SharkDuckApp extends StatefulWidget {
 
 class _SharkDuckAppState extends State<SharkDuckApp>
     with WidgetsBindingObserver {
+  late final _defaultBle = RpcBleProvisioner(AndroidBleProvisioningTransport());
   LanguagePreference _preference = LanguagePreference.system;
   bool _languageSelected = false;
   Future<void> _languageWrites = Future<void>.value();
@@ -107,6 +112,7 @@ class _SharkDuckAppState extends State<SharkDuckApp>
         recentDeviceStore:
             widget.recentDeviceStore ?? const AndroidRecentDeviceStore(),
         videoFactory: widget.videoFactory,
+        bleProvisioner: widget.bleProvisioner ?? _defaultBle,
         languagePreference: _preference,
         onSelectLanguage: widget.language == null ? _selectLanguage : null,
       ),

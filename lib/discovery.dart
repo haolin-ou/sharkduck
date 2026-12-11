@@ -4,25 +4,65 @@ import 'package:flutter/services.dart';
 
 import 'robot_api.dart';
 
+class BleRobotCandidate {
+  const BleRobotCandidate({
+    required this.id,
+    this.name,
+    this.endpoint,
+    this.connectable = true,
+    this.nameComplete = true,
+  });
+
+  final String id;
+  final String? name;
+  final RobotEndpoint? endpoint;
+  final bool connectable, nameComplete;
+}
+
 abstract interface class DeviceDiscovery {
   Future<List<RobotEndpoint>> scan();
   Future<void> cancel();
 }
 
-class AndroidDeviceDiscovery implements DeviceDiscovery {
+abstract interface class ProvisionableDeviceDiscovery
+    implements DeviceDiscovery {
+  Future<List<BleRobotCandidate>> scanRobots();
+}
+
+class AndroidDeviceDiscovery implements ProvisionableDeviceDiscovery {
   const AndroidDeviceDiscovery();
 
   static const _channel = MethodChannel('sharkduck/discovery');
 
   @override
-  Future<List<RobotEndpoint>> scan() async {
+  Future<List<RobotEndpoint>> scan() async =>
+      {for (final candidate in await scanRobots()) ?candidate.endpoint}
+          .toList();
+
+  @override
+  Future<List<BleRobotCandidate>> scanRobots() async {
     if (!Platform.isAndroid) return const [];
-    final found = await _channel.invokeListMethod<String>('scan') ?? const [];
-    return found
-        .where(RobotEndpoint.isLanAddress)
-        .map(RobotEndpoint.parse)
-        .toSet()
-        .toList();
+    final found =
+        await _channel.invokeListMethod<Object?>('scanRobots') ?? const [];
+    return [for (final value in found) ?_candidate(value)];
+  }
+
+  BleRobotCandidate? _candidate(Object? value) {
+    if (value is! Map) return null;
+    final id = value['id'], ip = value['address'];
+    if (id is! String || id.isEmpty || id.length > 80) return null;
+    final endpoint = ip is String && RobotEndpoint.isLanAddress(ip)
+        ? RobotEndpoint.parse(ip)
+        : null;
+    if (endpoint == null && value['native'] != true) return null;
+    final name = safeString(value['name'])?.trim();
+    return BleRobotCandidate(
+      id: id,
+      name: name == '' ? null : name,
+      endpoint: endpoint,
+      connectable: value['connectable'] == true,
+      nameComplete: value['nameComplete'] == true,
+    );
   }
 
   @override

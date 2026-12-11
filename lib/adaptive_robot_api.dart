@@ -14,7 +14,7 @@ class AdaptiveRobotApi extends RobotApi {
 
   final RobotEndpoint target;
   final Api40Link Function(RobotEndpoint)? _makeLink;
-  Api40Session? _native;
+  Api40Session? _native, _identityProbe;
   bool _closed = false;
 
   @override
@@ -41,6 +41,18 @@ class AdaptiveRobotApi extends RobotApi {
     return native.connect();
   }
 
+  Future<RobotHello> verifyNativeIdentity() async {
+    if (_closed) throw const RobotException(RobotFailure.closed);
+    final probe = Api40Session(target, link: _makeLink?.call(target));
+    _identityProbe = probe;
+    try {
+      return await probe.connect();
+    } finally {
+      _identityProbe = null;
+      await probe.close();
+    }
+  }
+
   @override
   Future<RobotStatus> readStatus() =>
       _native?.readStatus() ?? super.readStatus();
@@ -63,6 +75,7 @@ class AdaptiveRobotApi extends RobotApi {
   void close() {
     _closed = true;
     unawaited(_native?.close());
+    unawaited(_identityProbe?.close());
     super.close();
   }
 }
