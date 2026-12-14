@@ -29,10 +29,23 @@ abstract interface class ProvisionableDeviceDiscovery
   Future<List<BleRobotCandidate>> scanRobots();
 }
 
-class AndroidDeviceDiscovery implements ProvisionableDeviceDiscovery {
+/// May look for nearby devices without showing permission prompts.
+abstract interface class PassiveDeviceDiscovery
+    implements ProvisionableDeviceDiscovery {
+  Future<List<BleRobotCandidate>> scanAutomatically();
+}
+
+class AndroidDeviceDiscovery implements PassiveDeviceDiscovery {
   const AndroidDeviceDiscovery();
 
   static const _channel = MethodChannel('sharkduck/discovery');
+
+  static Future<void> openSettings({required bool app}) =>
+      _channel.invokeMethod<void>('openSettings', app);
+
+  @override
+  Future<List<BleRobotCandidate>> scanAutomatically() =>
+      scanRobots(automatic: true);
 
   @override
   Future<List<RobotEndpoint>> scan() async =>
@@ -40,10 +53,11 @@ class AndroidDeviceDiscovery implements ProvisionableDeviceDiscovery {
           .toList();
 
   @override
-  Future<List<BleRobotCandidate>> scanRobots() async {
+  Future<List<BleRobotCandidate>> scanRobots({bool automatic = false}) async {
     if (!Platform.isAndroid) return const [];
     final found =
-        await _channel.invokeListMethod<Object?>('scanRobots') ?? const [];
+        await _channel.invokeListMethod<Object?>('scanRobots', automatic) ??
+        const [];
     return [for (final value in found) ?_candidate(value)];
   }
 

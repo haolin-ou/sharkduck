@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +18,8 @@ import 'robot_video.dart';
 import 'touch_controls.dart';
 
 part 'dashboard_panels.dart';
+part 'dashboard_fullscreen.dart';
+part 'dashboard_capture.dart';
 
 enum _ScanNotice { empty, permission, disabled, busy, unavailable }
 
@@ -62,6 +66,73 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   List<RobotEndpoint> candidates = const [];
   List<BleRobotCandidate> bleCandidates = const [];
   bool _provisioning = false;
+  bool failedSearch = false;
+  bool finding = false, _recover = false, _foreground = true;
+  Map<RobotEndpoint, String?> candidateNames = {};
+  String duckLabel(String? value, int index) {
+    if (value == null ||
+        value.isEmpty ||
+        RegExp(r'\d+\.\d+\.\d+\.\d+').hasMatch(value)) {
+      return strings.bleUnnamed(index);
+    }
+    return value;
+  }
+
+  Future<void> findRecent(RecentDevice device) async {
+    final serial = device.verifiedSerial;
+    if (serial == null) return connect(device.endpoint);
+    if (scanning) cancelScan();
+    _recover = false;
+    final token = ++scanGeneration;
+    bool current() => mounted && token == scanGeneration && _foreground;
+    finding = true;
+    failedSearch = false;
+    _scanNotice = null;
+    _setupError = null;
+    candidates = const [];
+    bleCandidates = const [];
+    refreshView();
+    Future<bool> attempt(RobotEndpoint endpoint) async {
+      await session.connect(
+        endpoint,
+        expectedSerial: serial,
+        singleAttempt: true,
+      );
+      if (!current() || connected) return true;
+      await session.disconnect();
+      return !current();
+    }
+
+    try {
+      if (await attempt(device.endpoint)) return;
+      scanning = true;
+      refreshView();
+      await _discover(token, automatic: true);
+      if (!current()) return;
+      scanning = false;
+      final found = candidates;
+      for (final endpoint in found.take(5)) {
+        if (await attempt(endpoint)) return;
+      }
+      failedSearch = true;
+    } finally {
+      if (current()) {
+        finding = false;
+        _syncReceipt();
+        scanning = false;
+        refreshView();
+      }
+    }
+  }
+
+  void cancelFinding() {
+    _recover = false;
+    finding = false;
+    _syncReceipt();
+    cancelScan();
+    unawaited(session.cancelConnect());
+  }
+
   LocalizedAppMessage? _setupError;
   _ScanNotice? _scanNotice;
   bool _recentStorageError = false;
@@ -95,7 +166,83 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   int? _lastVerifiedGeneration;
   Future<void> _recentWrites = Future<void>.value();
   RobotEndpoint? videoEndpoint;
+  late final capture = _DriveCapture(refreshView);
+  bool fullscreen = false;
+  // Android may briefly steal focus while restoring the system bars and
+  // orientation. Only a visible, connected video gets this transition guard.
+  Stopwatch? _restoringDisplay;
+  bool get _displayTransition =>
+      fullscreen ||
+      (connected &&
+          video.phase == VideoPhase.live &&
+          (_restoringDisplay?.elapsedMilliseconds ?? 2000) < 2000);
+  void _syncReceipt() {
+    capture.visibility(_foreground && _viewFocused && !connecting && !finding);
+  }
+
+  int _videoTurns = 0;
+  bool _viewFocused = true;
+  bool get _videoAllowsInput =>
+      !fullscreen ||
+      (_viewFocused &&
+          video.phase == VideoPhase.live &&
+          videoEndpoint == session.endpoint);
+
+  void _videoChanged() {
+    if (video.phase != VideoPhase.live) unawaited(capture.finish());
+    if (fullscreen &&
+        (video.phase != VideoPhase.live || _videoTurns != video.quarterTurns)) {
+      _videoTurns = video.quarterTurns;
+      stop();
+    }
+    refreshView();
+  }
+
+  void _lockFullscreenInput() {
+    _enabledGeneration = null;
+    stop();
+  }
+
+  @override
+  void didChangeViewFocus(ViewFocusEvent event) {
+    if (!mounted || event.viewId != View.of(context).viewId) return;
+    _viewFocused = event.state == ViewFocusState.focused;
+    _syncReceipt();
+    if (!_viewFocused) unawaited(capture.finish());
+    if (_displayTransition && !_viewFocused) _lockFullscreenInput();
+    refreshView();
+  }
+
   ColorScheme get palette => Theme.of(context).colorScheme;
+  // A manually selected connection is explicit. All automatic paths, including
+  // resume and retry, get a new generation and require a fresh user gesture.
+  int? _enabledGeneration;
+  bool get _enabledHere => _enabledGeneration == session.connectionGeneration;
+  bool get _stopUnresolved =>
+      session.releaseConfirmation == ReleaseConfirmation.pending ||
+      session.releaseConfirmation == ReleaseConfirmation.unknown;
+  bool get _controlEnabled =>
+      connected &&
+      _foreground &&
+      _enabledHere &&
+      !_stopUnresolved &&
+      _videoAllowsInput;
+  bool get _canStart =>
+      connected &&
+      _foreground &&
+      _viewFocused &&
+      !_enabledHere &&
+      _videoAllowsInput &&
+      !_stopUnresolved &&
+      session.authority == ControlAuthority.available &&
+      session.jointTelemetryFresh;
+  void _startControl(int generation) {
+    if (!_canStart || generation != session.connectionGeneration) return;
+    clearLocal();
+    _enabledGeneration = generation;
+    refreshView();
+  }
+
   bool get connected => session.state == RobotConnectionState.connected;
   bool get connecting =>
       session.state == RobotConnectionState.connecting ||
@@ -137,7 +284,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     session.addListener(_sessionChanged);
-    video.addListener(refreshView);
+    video.addListener(_videoChanged);
     unawaited(_loadRecent());
   }
 
@@ -151,11 +298,24 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   Future<void> _loadRecent() async {
+    final token = scanGeneration;
     final revision = _recentRevision;
     try {
       final loaded = await widget.recentDeviceStore.load();
       if (!mounted || revision != _recentRevision) return;
       recentDevice = loaded;
+      if (token == scanGeneration &&
+          _foreground &&
+          page == 0 &&
+          !connecting &&
+          !connected) {
+        if (loaded != null && loaded.verifiedSerial != null) {
+          unawaited(findRecent(loaded));
+        } else if (loaded == null &&
+            widget.discovery is PassiveDeviceDiscovery) {
+          unawaited(scan(firstLaunch: true));
+        }
+      }
     } catch (_) {
       if (!mounted || revision != _recentRevision) return;
       _recentStorageError = true;
@@ -164,6 +324,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   void removeRecent() {
+    if (finding) cancelFinding();
     if (recentDevice?.endpoint == session.endpoint) _cancelFailedRetry();
     _updateRecent(null);
   }
@@ -202,10 +363,17 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     _lastVerifiedGeneration = session.connectionGeneration;
     if (recentDevice?.endpoint == target &&
         recentDevice?.nickname == nickname &&
+        recentDevice?.serial == session.verifiedSerial &&
         !_recentStorageError) {
       return;
     }
-    _updateRecent(RecentDevice(endpoint: target, nickname: nickname));
+    _updateRecent(
+      RecentDevice(
+        endpoint: target,
+        nickname: nickname,
+        serial: session.verifiedSerial,
+      ),
+    );
   }
 
   void refreshView() {
@@ -214,10 +382,52 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
 
   void _sessionChanged() {
     if (!mounted) return;
+    if (!connected) unawaited(capture.finish());
+    _syncReceipt();
+    if (fullscreen && !connected) exitFullscreen();
+    if (session.state == RobotConnectionState.connecting && !finding) {
+      _enabledGeneration = session.connectionGeneration;
+    }
+    if (connected &&
+        _lastVerifiedGeneration != session.connectionGeneration &&
+        session.status?.online == true) {
+      page = 0;
+      _recover = session.verifiedSerial != null;
+    }
     _rememberVerifiedDevice();
+    if (session.state == RobotConnectionState.disconnected) _recover = false;
+    if (_recover &&
+        !finding &&
+        session.state == RobotConnectionState.failed &&
+        recentDevice != null) {
+      _recover = false;
+      final generation = session.connectionGeneration;
+      scheduleMicrotask(() async {
+        if (!mounted ||
+            generation != session.connectionGeneration ||
+            !_foreground ||
+            recentDevice == null) {
+          return;
+        }
+        final device = recentDevice!;
+        await session.disconnect();
+        if (mounted &&
+            _foreground &&
+            session.state == RobotConnectionState.disconnected &&
+            recentDevice == device &&
+            !scanning) {
+          await findRecent(device);
+        }
+      });
+    }
     if (resetVersion != session.inputResetVersion) {
       resetVersion = session.inputResetVersion;
       clearLocal();
+    }
+    if (fullscreen &&
+        !session.canDrive &&
+        (left != Offset.zero || right != Offset.zero || held.isNotEmpty)) {
+      stop();
     }
     if (videoEndpoint != null && videoEndpoint != session.endpoint) {
       videoEndpoint = null;
@@ -240,10 +450,23 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncReceipt();
+    if (!_foreground) unawaited(capture.finish());
+    // Android's first immersive-mode confirmation briefly steals focus.
+    // Freeze input immediately, but keep the visible video and session.
+    if (_displayTransition && state == AppLifecycleState.inactive) {
+      _lockFullscreenInput();
+      return;
+    }
+    if (fullscreen && !_foreground) exitFullscreen();
+    if (finding && !_foreground) cancelFinding();
     if (state == AppLifecycleState.resumed) {
+      refreshView();
       unawaited(session.resume());
       return;
     }
+    _restoringDisplay = null;
     clearLocal();
     videoEndpoint = null;
     unawaited(video.stop());
@@ -270,7 +493,9 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     }
     WidgetsBinding.instance.removeObserver(this);
     session.removeListener(_sessionChanged);
-    video.removeListener(refreshView);
+    video.removeListener(_videoChanged);
+    capture.dispose();
+    if (fullscreen) _setDisplay(false);
     session.dispose();
     video.dispose();
     driveFocus.dispose();
@@ -322,6 +547,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       refreshView();
       return;
     }
+    _recover = false;
     FocusScope.of(context).unfocus();
     stop();
     cancelScan();
@@ -340,6 +566,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   void editAddress(String _) {
+    if (!scanning) ++scanGeneration;
     _cancelFailedRetry();
     _setupError = null;
     refreshView();
@@ -351,24 +578,55 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> scan() async {
+  Future<void> openDiscoverySettings() async {
+    try {
+      await AndroidDeviceDiscovery.openSettings(
+        app: _scanNotice == _ScanNotice.permission,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(strings.openSettingsManually)));
+    }
+  }
+
+  Future<void> scan({bool firstLaunch = false}) async {
     if (connecting) return;
     if (scanning) {
       cancelScan();
       return;
     }
     _cancelFailedRetry();
+    failedSearch = false;
     final generation = ++scanGeneration;
     scanning = true;
     _scanNotice = null;
     candidates = const [];
     bleCandidates = const [];
     refreshView();
+    await _discover(generation, automatic: firstLaunch);
+    if (mounted && generation == scanGeneration) {
+      if (firstLaunch && _scanNotice == _ScanNotice.permission) {
+        _scanNotice = null;
+      }
+      scanning = false;
+      refreshView();
+    }
+  }
+
+  Future<void> _discover(int generation, {required bool automatic}) async {
+    candidateNames = {};
     try {
       final discovery = widget.discovery;
       if (discovery is ProvisionableDeviceDiscovery) {
-        final result = await discovery.scanRobots();
+        final result = automatic && discovery is PassiveDeviceDiscovery
+            ? await discovery.scanAutomatically()
+            : await discovery.scanRobots();
         if (!mounted || generation != scanGeneration) return;
+        candidateNames = {
+          for (final robot in result)
+            if (robot.endpoint != null) robot.endpoint!: robot.name,
+        };
         candidates = {for (final candidate in result) ?candidate.endpoint}
             .toList();
         bleCandidates = result
@@ -393,17 +651,13 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     } catch (_) {
       if (!mounted || generation != scanGeneration) return;
       _scanNotice = _ScanNotice.unavailable;
-    } finally {
-      if (mounted && generation == scanGeneration) {
-        scanning = false;
-        refreshView();
-      }
     }
   }
 
   void selectPage(int next) {
     if (next == page) return;
     stop();
+    unawaited(capture.finish());
     page = next;
     refreshView();
   }
@@ -412,7 +666,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       (held.contains(positive) ? 1 : 0) - (held.contains(negative) ? 1 : 0);
 
   void input() {
-    if (!session.canDrive) return;
+    if (!_controlEnabled || !session.canDrive) return;
     session.setInput(
       InputFrame(
         lx: left.dx + axis(LogicalKeyboardKey.keyD, LogicalKeyboardKey.keyA),
@@ -448,7 +702,10 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     if (key is KeyUpEvent) {
       blocked.remove(key.logicalKey);
       if (held.remove(key.logicalKey)) input();
-    } else if (key is KeyDownEvent && !key.synthesized && session.canDrive) {
+    } else if (key is KeyDownEvent &&
+        !key.synthesized &&
+        _controlEnabled &&
+        session.canDrive) {
       blocked.remove(key.logicalKey);
       held.add(key.logicalKey);
       input();
@@ -462,6 +719,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       : AppStrings.en;
 
   Future<void> runCommand(RobotCommand command) async {
+    if (!_controlEnabled) return;
     if (command == RobotCommand.relax) {
       final generation = session.connectionGeneration;
       final target = session.endpoint;
@@ -501,7 +759,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
         return;
       }
     }
-    await session.perform(command);
+    if (_controlEnabled) await session.perform(command);
   }
 
   Future<void> videoToggle() async {
@@ -518,37 +776,39 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: dashboardSystemBars,
-    child: Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            masthead(),
-            navigation(),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, outer) => SingleChildScrollView(
-                  key: ValueKey(connected),
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1120),
-                      child: switch (page) {
-                        1 => telemetry(),
-                        2 => diagnostics(),
-                        _ => drive(outer.maxWidth >= 620),
-                      },
+  Widget build(BuildContext context) => fullscreen
+      ? fullscreenPage()
+      : AnnotatedRegion<SystemUiOverlayStyle>(
+          value: dashboardSystemBars,
+          child: Scaffold(
+            body: SafeArea(
+              child: Column(
+                children: [
+                  masthead(),
+                  navigation(),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, outer) => SingleChildScrollView(
+                        key: ValueKey(connected),
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1120),
+                            child: switch (page) {
+                              1 => telemetry(),
+                              2 => diagnostics(),
+                              _ => drive(outer.maxWidth >= 620),
+                            },
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
-          ],
-        ),
-      ),
-    ),
-  );
+          ),
+        );
 
   Future<void> _openSettings() async {
     final selectLanguage = widget.onSelectLanguage;
@@ -638,13 +898,25 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
         ),
         const SizedBox(width: 9),
         Expanded(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              strings.appTitle,
-              maxLines: 1,
-              style: Theme.of(context).textTheme.titleLarge,
+          child: SizedBox(
+            height: 44,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      strings.appTitle,
+                      maxLines: 1,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                ),
+                if (capture.notice != null) Flexible(child: captureNote()),
+              ],
             ),
           ),
         ),

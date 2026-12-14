@@ -21,6 +21,7 @@ class LanWebRtc {
     required this.onFailure,
     this.onProducer,
     this.onTrack,
+    this.onTrackRemoved,
     this.onDataChannel,
     this.apiVersion,
     this.receiveMedia = true,
@@ -29,6 +30,7 @@ class LanWebRtc {
   final void Function(LanPeerFailure) onFailure;
   final void Function(JsonMap)? onProducer;
   final void Function(RTCTrackEvent)? onTrack;
+  final void Function(MediaStreamTrack)? onTrackRemoved;
   final void Function(RTCDataChannel)? onDataChannel;
   final int? apiVersion;
   final bool receiveMedia;
@@ -152,6 +154,9 @@ class LanWebRtc {
       };
       peer.onTrack = (event) {
         if (_current(attempt) && receiveMedia) onTrack?.call(event);
+      };
+      peer.onRemoveTrack = (_, track) {
+        if (_current(attempt) && receiveMedia) onTrackRemoved?.call(track);
       };
       peer.onDataChannel = (channel) {
         if (_current(attempt)) onDataChannel?.call(channel);

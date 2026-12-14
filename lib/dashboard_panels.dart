@@ -27,6 +27,23 @@ extension _DashboardPanels on _DashboardState {
   }
 
   Widget connection({bool wide = false}) {
+    if (finding && !connected) {
+      return panel(
+        strings.findingDuck,
+        Icons.radar_rounded,
+        body: Column(
+          children: [
+            if (!MediaQuery.disableAnimationsOf(context))
+              const LinearProgressIndicator(),
+            TextButton(
+              key: const Key('cancel-finding'),
+              onPressed: cancelFinding,
+              child: Text(strings.cancel),
+            ),
+          ],
+        ),
+      );
+    }
     final failed = session.state == RobotConnectionState.failed;
     final label = switch (session.state) {
       RobotConnectionState.disconnected => strings.connectDuck,
@@ -90,34 +107,127 @@ extension _DashboardPanels on _DashboardState {
               children: [
                 if (session.hello?.hostname != null)
                   Text(session.hello!.hostname, style: secondaryText),
-                if (session.endpoint case final endpoint?)
-                  Text(
-                    session.protocol == RobotProtocol.api40
-                        ? endpoint.cameraSignal.authority
-                        : endpoint.toString(),
-                    style: secondaryText,
-                  ),
                 if (session.protocol == RobotProtocol.api40)
                   Text(strings.api40ReadOnlyBadge, style: secondaryText),
-                SizedBox(
-                  width: double.infinity,
-                  child: Text(
-                    authorityText(),
-                    style: secondaryText?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: session.authority == ControlAuthority.physical
-                          ? palette.secondary
-                          : palette.primary,
-                    ),
-                  ),
-                ),
+                SizedBox(width: double.infinity, child: driveMeters()),
+                SizedBox(width: double.infinity, child: controlSummary()),
               ],
             )
           : setup(wide: wide, failed: failed),
     );
   }
 
+  Widget driveMeters({bool overlay = false}) {
+    final health = session.protocol == RobotProtocol.api40;
+    final latency = session.requestLatency;
+    final duration = latency == null
+        ? '—'
+        : latency.inMicroseconds < 1000
+        ? '<1 ms'
+        : '${(latency.inMicroseconds / 1000).round()} ms';
+    final volts = session.meterVoltage;
+    final voltage = volts == null
+        ? '—'
+        : volts < 0.1
+        ? '<0.1 V'
+        : '${volts.toStringAsFixed(1)} V';
+    final tone = overlay ? Colors.white : palette.onSurface;
+    final state = switch (video.phase) {
+      VideoPhase.live => strings.meterVideoLive,
+      VideoPhase.idle => strings.meterVideoOff,
+      VideoPhase.connecting => strings.meterVideoWaiting,
+      VideoPhase.failed => strings.meterVideoLost,
+    };
+    Widget item(
+      IconData icon,
+      String key,
+      String value,
+      String hint, {
+      Color? accent,
+    }) => Tooltip(
+      message: hint,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: accent ?? tone),
+          const SizedBox(width: 4),
+          Text(
+            value,
+            key: Key(key),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: tone,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+    return Align(
+      alignment: overlay ? Alignment.center : Alignment.centerLeft,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: overlay ? Colors.black87 : palette.surface,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              item(
+                Icons.timer_outlined,
+                'meter-latency',
+                '${health ? strings.healthMeter : strings.statusMeter} $duration',
+                health
+                    ? strings.healthDurationHint
+                    : strings.statusDurationHint,
+              ),
+              const SizedBox(width: 14),
+              item(
+                Icons.bolt_rounded,
+                'meter-voltage',
+                voltage,
+                strings.battery,
+              ),
+              const SizedBox(width: 14),
+              item(
+                video.phase == VideoPhase.live
+                    ? Icons.videocam_outlined
+                    : Icons.videocam_off_outlined,
+                'meter-video',
+                state,
+                strings.camera,
+                accent: video.phase == VideoPhase.live
+                    ? (overlay ? const Color(0xff71eba8) : dashboardOnline)
+                    : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget setup({required bool wide, required bool failed}) {
+    if (connecting) {
+      return Semantics(
+        liveRegion: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(strings.connectingHint, style: secondaryText),
+            if (!MediaQuery.disableAnimationsOf(context))
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: LinearProgressIndicator(),
+              ),
+          ],
+        ),
+      );
+    }
     final nearby = Material(
       color: palette.surface,
       shape: panelShape,
@@ -136,7 +246,7 @@ extension _DashboardPanels on _DashboardState {
         if (failed) ...[
           Text(strings.connectionNextStep, style: secondaryText),
           if (session.endpoint != null)
-            TextButton.icon(
+            FilledButton.icon(
               key: const Key('retry-connection'),
               onPressed: session.retryConnection,
               icon: const Icon(Icons.refresh),
@@ -144,25 +254,27 @@ extension _DashboardPanels on _DashboardState {
             ),
           const Divider(),
         ],
-        if (connecting && !MediaQuery.disableAnimationsOf(context))
-          const Padding(
-            padding: EdgeInsets.only(bottom: 10),
-            child: LinearProgressIndicator(),
-          ),
-        if (wide)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: nearby),
-              const SizedBox(width: 12),
-              Expanded(child: manual),
-            ],
-          )
-        else ...[
-          nearby,
-          const SizedBox(height: 12),
-          manual,
-        ],
+        nearby,
+        const SizedBox(height: 12),
+        ExpansionTile(
+          key: const Key('advanced-settings'),
+          title: Text(strings.advancedSettings),
+          expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
+              ? AnimationStyle.noAnimation
+              : null,
+          onExpansionChanged: (open) {
+            if (open && !scanning) ++scanGeneration;
+          },
+          children: [
+            if (recentDevice case final device?)
+              SelectableText(device.endpoint.toString()),
+            for (final (index, endpoint) in candidates.indexed)
+              Text(
+                '${duckLabel(candidateNames[endpoint], index + 1)} · $endpoint',
+              ),
+            manual,
+          ],
+        ),
       ],
     );
   }
@@ -170,66 +282,94 @@ extension _DashboardPanels on _DashboardState {
   Widget nearbySetup() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (MediaQuery.sizeOf(context).height > 400)
-        Center(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: palette.primaryContainer,
-              shape: BoxShape.circle,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(22),
+      if (failedSearch)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(strings.networkRecovery, style: secondaryText),
+        ),
+      if (!failedSearch &&
+          session.state != RobotConnectionState.failed &&
+          scanMessage == null &&
+          candidates.isEmpty &&
+          bleCandidates.isEmpty) ...[
+        if (MediaQuery.sizeOf(context).height > 400)
+          Center(
+            child: CircleAvatar(
+              radius: 36,
+              backgroundColor: palette.primaryContainer,
               child: Icon(
-                Icons.radar_rounded,
-                color: palette.primary,
-                size: 38,
+                scanning ? Icons.radar_rounded : Icons.bluetooth_searching,
+                color: palette.onPrimaryContainer,
+                size: 34,
               ),
             ),
           ),
-        ),
-      const SizedBox(height: 10),
-      Text(
-        strings.nearbySetup,
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
-      const SizedBox(height: 14),
-      FilledButton.icon(
-        key: const Key('search-nearby'),
-        style: FilledButton.styleFrom(minimumSize: const Size(48, 54)),
-        onPressed: connecting ? null : scan,
-        icon: Icon(scanning ? Icons.close : Icons.bluetooth_searching),
-        label: Text(scanning ? strings.cancelSearch : strings.searchNearby),
-      ),
-      if (scanning)
+        if (MediaQuery.sizeOf(context).height > 400) const SizedBox(height: 12),
         Semantics(
           liveRegion: true,
-          child: Text(strings.bluetoothBusy, style: secondaryText),
-        ),
-      if (scanMessage != null)
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Semantics(
-            liveRegion: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(scanMessage!, style: secondaryText),
-                if (scanNextStep case final next?)
-                  Text(next, style: secondaryText),
-              ],
-            ),
+          child: Text(
+            scanning ? strings.bluetoothBusy : strings.nearbySetup,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
+        if (MediaQuery.sizeOf(context).height > 400 &&
+            (scanning || recentDevice == null)) ...[
+          const SizedBox(height: 6),
+          Text(
+            scanning ? strings.scanHint : strings.firstDuckHint,
+            textAlign: TextAlign.center,
+            style: secondaryText,
+          ),
+        ],
+        const SizedBox(height: 12),
+      ],
+      if (scanning && !MediaQuery.disableAnimationsOf(context))
+        const Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: LinearProgressIndicator(),
+        ),
+      if (scanMessage case final message?) ...[
+        Semantics(
+          liveRegion: true,
+          child: Text(message, style: Theme.of(context).textTheme.titleMedium),
+        ),
+        if (scanNextStep case final next?)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 12),
+            child: Text(next, style: secondaryText),
+          ),
+        if (_scanNotice == _ScanNotice.disabled ||
+            _scanNotice == _ScanNotice.permission)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: FilledButton.icon(
+              key: const Key('discovery-settings'),
+              onPressed: openDiscoverySettings,
+              icon: const Icon(Icons.settings_outlined),
+              label: Text(
+                _scanNotice == _ScanNotice.disabled
+                    ? strings.openBluetoothSettings
+                    : strings.openAppSettings,
+              ),
+            ),
+          ),
+      ],
       if (candidates.isNotEmpty || bleCandidates.isNotEmpty) ...[
-        const SizedBox(height: 4),
-        Text(strings.nearbyPickDevice, style: secondaryText),
-        for (final candidate in candidates)
+        Semantics(
+          liveRegion: true,
+          header: true,
+          child: Text(
+            failedSearch ? strings.chooseAgain : strings.nearbyPickDevice,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        for (final (index, candidate) in candidates.indexed)
           ListTile(
             key: ValueKey('nearby-device-$candidate'),
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.bluetooth_connected),
-            title: Text(candidate.host),
+            title: Text(duckLabel(candidateNames[candidate], index + 1)),
             trailing: const Icon(Icons.chevron_right),
             enabled: !connecting,
             onTap: () => connect(candidate),
@@ -239,7 +379,9 @@ extension _DashboardPanels on _DashboardState {
             key: ValueKey('ble-device-${candidate.id}'),
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.bluetooth_searching),
-            title: Text(candidate.name ?? strings.bleUnnamed(ordinal + 1)),
+            title: Text(
+              duckLabel(candidate.name, candidates.length + ordinal + 1),
+            ),
             subtitle: Text(
               candidate.connectable
                   ? strings.bleNeedsNetwork
@@ -256,11 +398,37 @@ extension _DashboardPanels on _DashboardState {
                     widget.bleProvisioner != null
                 ? () => _provision(
                     candidate,
-                    candidate.name ?? strings.bleUnnamed(ordinal + 1),
+                    duckLabel(candidate.name, candidates.length + ordinal + 1),
                   )
                 : null,
           ),
       ],
+
+      if (_scanNotice == _ScanNotice.permission ||
+          _scanNotice == _ScanNotice.disabled ||
+          candidates.isNotEmpty ||
+          bleCandidates.isNotEmpty ||
+          session.state == RobotConnectionState.failed)
+        OutlinedButton.icon(
+          key: const Key('search-nearby'),
+          onPressed: scan,
+          icon: const Icon(Icons.refresh),
+          label: Text(strings.retrySearch),
+        )
+      else
+        FilledButton.icon(
+          key: const Key('search-nearby'),
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 54)),
+          onPressed: scan,
+          icon: Icon(scanning ? Icons.close : Icons.bluetooth_searching),
+          label: Text(
+            scanning
+                ? strings.cancelSearch
+                : _scanNotice != null || failedSearch
+                ? strings.retrySearch
+                : strings.searchNearby,
+          ),
+        ),
       if (recentDevice case final device?) ...[
         const SizedBox(height: 8),
         Text(
@@ -272,13 +440,15 @@ extension _DashboardPanels on _DashboardState {
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.history),
           title: Text(
-            device.nickname,
+            duckLabel(device.nickname, 1),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: Text(device.endpoint.toString()),
+          subtitle: device.verifiedSerial == null
+              ? Text(strings.confirmDuck)
+              : null,
           enabled: !connecting,
-          onTap: connecting ? null : () => connect(device.endpoint),
+          onTap: connecting ? null : () => findRecent(device),
           trailing: IconButton(
             key: const Key('recent-device-remove'),
             tooltip: strings.removeRecent,
@@ -436,6 +606,7 @@ extension _DashboardPanels on _DashboardState {
               ),
             ),
           ),
+          if (phase == VideoPhase.live) captureBar(),
           const SizedBox(height: 4),
           Row(
             children: [
@@ -446,6 +617,13 @@ extension _DashboardPanels on _DashboardState {
                   label: Text(strings.closeVideo),
                 ),
               ),
+              if (phase == VideoPhase.live)
+                IconButton(
+                  key: const Key('enter-fullscreen'),
+                  tooltip: strings.enterFullscreen,
+                  onPressed: enterFullscreen,
+                  icon: const Icon(Icons.fullscreen),
+                ),
               IconButton(
                 tooltip: strings.rotateVideo,
                 onPressed: video.rotate,
@@ -513,7 +691,14 @@ extension _DashboardPanels on _DashboardState {
 
   Widget controls() {
     const insets = EdgeInsets.symmetric(horizontal: 8, vertical: 6);
-    final ready = session.canDrive;
+    final ready = _controlEnabled && session.canDrive;
+    final generation = session.connectionGeneration;
+    bool enabledNow() =>
+        _controlEnabled && generation == session.connectionGeneration;
+    void runSkill(String name) {
+      if (enabledNow()) unawaited(session.playSkill(name));
+    }
+
     final currentInput = resetVersion;
     final status = session.status;
     final skill = session.skills.contains('sit_toggle')
@@ -538,7 +723,7 @@ extension _DashboardPanels on _DashboardState {
         session.protocol == RobotProtocol.api40Bridge &&
         session.status?.controlFault == true;
     final capabilityHint = switch (session.capabilityState) {
-      _ when control40Fault => strings.control40Fault,
+      _ when control40Fault => null,
       RobotCapabilityState.checking => strings.checkingCapabilities,
       RobotCapabilityState.failed => strings.capabilitiesUnavailable,
       RobotCapabilityState.missing
@@ -555,6 +740,7 @@ extension _DashboardPanels on _DashboardState {
       ControlAuthority.unavailable when connected =>
         capabilityHint ?? strings.waitingForStatus,
       ControlAuthority.unavailable => strings.connectToDrive,
+      _ when !_controlEnabled || !session.jointTelemetryFresh => null,
       _ when !ready => strings.prepareToDrive,
       _ => head ? strings.headStickHint : strings.walkStickHint,
     };
@@ -578,14 +764,17 @@ extension _DashboardPanels on _DashboardState {
                   backgroundColor: palette.primaryContainer,
                   foregroundColor: palette.onPrimaryContainer,
                 ),
-                onPressed: session.canPerform(RobotCommand.prepareHome)
+                onPressed:
+                    _controlEnabled &&
+                        session.canPerform(RobotCommand.prepareHome)
                     ? () => runCommand(RobotCommand.prepareHome)
                     : null,
                 child: Text(strings.powerOnPrep),
               ),
               FilledButton(
                 style: FilledButton.styleFrom(padding: insets),
-                onPressed: session.canPerform(RobotCommand.stand)
+                onPressed:
+                    _controlEnabled && session.canPerform(RobotCommand.stand)
                     ? () => runCommand(RobotCommand.stand)
                     : null,
                 child: Text(strings.stand),
@@ -596,7 +785,8 @@ extension _DashboardPanels on _DashboardState {
                   foregroundColor: palette.error,
                   side: BorderSide(color: palette.outlineVariant),
                 ),
-                onPressed: session.canPerform(RobotCommand.relax)
+                onPressed:
+                    _controlEnabled && session.canPerform(RobotCommand.relax)
                     ? () => runCommand(RobotCommand.relax)
                     : null,
                 child: Text(strings.releaseTorque),
@@ -606,8 +796,9 @@ extension _DashboardPanels on _DashboardState {
                   padding: insets,
                   side: BorderSide(color: palette.outlineVariant),
                 ),
-                onPressed: session.canRunSkills && skill != null
-                    ? () => session.playSkill(skill)
+                onPressed:
+                    _controlEnabled && session.canRunSkills && skill != null
+                    ? () => runSkill(skill)
                     : null,
                 child: Text(
                   status?.sitting == true ? strings.rise : strings.sit,
@@ -621,7 +812,7 @@ extension _DashboardPanels on _DashboardState {
                   ?.copyWith(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 2),
-            Text(reason, style: secondaryText),
+            if (reason != null) Text(reason, style: secondaryText),
             if (capabilityHint != null && capabilityHint != reason)
               Text(capabilityHint, style: secondaryText),
             if (session.capabilityState == RobotCapabilityState.failed)
@@ -632,8 +823,7 @@ extension _DashboardPanels on _DashboardState {
                 label: Text(strings.retryCapabilities),
               ),
             if (session.feedback != null && connected) Text(session.feedback!),
-            if (session.releaseConfirmation == ReleaseConfirmation.unknown)
-              Text(strings.releasePending),
+
             const SizedBox(height: 10),
             segments([strings.walk, strings.head], head ? 1 : 0, (index) {
               stop();
@@ -682,9 +872,15 @@ extension _DashboardPanels on _DashboardState {
                   padding: insets,
                 ),
                 onPressed: ready
-                    ? () => session.pulse(
-                        InputFrame(rt: 1, mode: head ? 'head' : 'drive'),
-                      )
+                    ? () {
+                        if (enabledNow()) {
+                          unawaited(
+                            session.pulse(
+                              InputFrame(rt: 1, mode: head ? 'head' : 'drive'),
+                            ),
+                          );
+                        }
+                      }
                     : null,
                 icon: const Icon(Icons.volume_up_outlined),
                 label: Text(strings.shortQuack, textAlign: TextAlign.center),
@@ -722,8 +918,8 @@ extension _DashboardPanels on _DashboardState {
                       ))
                         ActionChip(
                           label: Text(skillName(item)),
-                          onPressed: session.canRunSkills
-                              ? () => session.playSkill(item)
+                          onPressed: _controlEnabled && session.canRunSkills
+                              ? () => runSkill(item)
                               : null,
                         ),
                     ],
@@ -905,6 +1101,17 @@ extension _DashboardPanels on _DashboardState {
     body: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (session.endpoint case final endpoint?)
+          ExpansionTile(
+            title: Text(strings.advancedSettings),
+            children: [
+              SelectableText(
+                session.protocol == RobotProtocol.api40
+                    ? endpoint.cameraSignal.authority
+                    : endpoint.toString(),
+              ),
+            ],
+          ),
         SelectableText(session.sanitizedDiagnostics()),
         const SizedBox(height: 10),
         OutlinedButton.icon(
@@ -976,7 +1183,83 @@ extension _DashboardPanels on _DashboardState {
       Theme.of(context).textTheme.bodySmall
           ?.copyWith(color: palette.onSurfaceVariant);
 
-  String authorityText() => session.authorityLabel;
+  (String, String) get controlSummaryText {
+    final release = session.releaseConfirmation;
+    if (session.protocol == RobotProtocol.api40Bridge &&
+        session.status?.controlFault == true) {
+      return (strings.controlFaultLabel, strings.control40Fault);
+    }
+    if (release == ReleaseConfirmation.unknown) {
+      return (strings.unconfirmedStop, strings.releasePending);
+    }
+    if (release == ReleaseConfirmation.pending) {
+      return (strings.confirmingStop, strings.waitForStop);
+    }
+    if (!session.telemetryFresh || session.status?.online != true) {
+      return (strings.controlStale, strings.staleHint);
+    }
+    if (session.authority == ControlAuthority.physical) {
+      return (strings.physicalPriority, strings.gamepadHint);
+    }
+    if (session.authority == ControlAuthority.other) {
+      return (strings.otherSession, strings.controlBusyHint);
+    }
+    if (session.capabilityState == RobotCapabilityState.missing ||
+        (session.capabilityState == RobotCapabilityState.available &&
+            !session.capabilities.timedInput)) {
+      return (strings.controlReadOnly, strings.controlViewHint);
+    }
+    if (session.capabilityState == RobotCapabilityState.failed) {
+      return (strings.controlUnavailable, strings.retryCapabilitiesHint);
+    }
+    if (session.capabilityState != RobotCapabilityState.available ||
+        session.authority == ControlAuthority.unavailable) {
+      return (strings.controlUnavailable, strings.waitingForStatus);
+    }
+    if (!session.jointTelemetryFresh) {
+      return (strings.controlStale, strings.staleHint);
+    }
+    if (session.authority == ControlAuthority.local) {
+      return (strings.localControl, strings.activeControlHint);
+    }
+    return (
+      strings.controlAvailable,
+      _canStart ? strings.controlStartHint : strings.checkControlHint,
+    );
+  }
+
+  Widget controlSummary() {
+    final (label, hint) = controlSummaryText;
+    final generation = session.connectionGeneration;
+    final warning = _stopUnresolved || session.status?.controlFault == true;
+    return Semantics(
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            key: const Key('control-status'),
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: warning ? palette.error : palette.primary,
+            ),
+          ),
+          Text(hint, key: const Key('control-guidance'), style: secondaryText),
+          if (_canStart)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: FilledButton.icon(
+                key: const Key('start-control'),
+                onPressed: () => _startControl(generation),
+                icon: const Icon(Icons.gamepad_outlined),
+                label: Text(strings.startControl),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   String measure(double? value, String unit) =>
       value == null ? strings.unknown : value.toStringAsFixed(1) + unit;

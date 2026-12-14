@@ -290,6 +290,31 @@ void main() {
     },
   );
 
+  test('health request measures the RPC independently of policy and cached reads', () async {
+    final connected = native.connect();
+    await _throughSubscribe(link);
+    link.reply('robot.subscribe', {'accepted': true});
+    link.state({'t': 1, 'safety': {'fallen': false}});
+    await connected;
+    await link.expectRequest('robot.health', {});
+    expect((await native.readStatus()).healthLatency, isNull);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    link.reply('robot.health', {'healthy': true, 'battery': {'volts': 12.3}});
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    link.state({'t': 2, 'safety': {'fallen': false}});
+    await Future<void>.delayed(Duration.zero);
+    final status = await native.readStatus();
+    expect(status.healthLatency, greaterThanOrEqualTo(const Duration(milliseconds: 55)));
+    expect(status.batteryVolts, 12.3);
+    link.reply('robot.policies', {'skills': <String>[]});
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    link.state({'t': 3, 'safety': {'fallen': false}});
+    await Future<void>.delayed(Duration.zero);
+    final fresh = await native.readStatus();
+    expect(fresh.healthLatency, status.healthLatency);
+    expect(fresh.healthAge, greaterThan(status.healthAge));
+  });
+
   test(
     'an old endpoint reopening cannot resurrect a cancelled negotiation',
     () async {

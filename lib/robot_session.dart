@@ -44,6 +44,7 @@ class RobotSession extends ChangeNotifier {
   RobotEndpoint? endpoint;
   String? _expectedName, _expectedSerial;
   RobotHello? hello;
+  String? verifiedSerial;
   RobotStatus? status;
   RobotCapabilities capabilities = const RobotCapabilities();
   RobotCapabilityState capabilityState = RobotCapabilityState.idle;
@@ -72,6 +73,87 @@ class RobotSession extends ChangeNotifier {
   _Gesture? _gesture;
   int _generation = 0, _sampleSequence = 0, _retryCount = 0;
   Duration? _sampleAt;
+  Duration? _httpElapsed, _httpAt;
+  Timer? _meterExpiry;
+
+  // HTTP reads measure the complete status request. The API 40 status
+  // snapshot is cached, so use only its independent robot.health RPC.
+  bool get _meterOnline =>
+      hasVerifiedConnection && status?.online == true && telemetryFresh;
+  Duration? get _healthExpiry {
+    final sample = _sampleAt;
+    final data = status;
+    if (sample == null ||
+        data == null ||
+        data.healthLatency == null ||
+        data.healthAge.isNegative ||
+        data.healthAge >= const Duration(seconds: 5)) {
+      return null;
+    }
+    return sample + (const Duration(seconds: 5) - data.healthAge);
+  }
+
+  Duration? get requestLatency {
+    if (!_meterOnline) return null;
+    final httpAt = _httpAt;
+    final healthExpiry = _healthExpiry;
+    final elapsed = protocol == RobotProtocol.api40
+        ? (healthExpiry != null && _clock.elapsed < healthExpiry
+              ? status?.healthLatency
+              : null)
+        : (httpAt != null && _clock.elapsed - httpAt < telemetryTimeout
+              ? _httpElapsed
+              : null);
+    return elapsed != null && !elapsed.isNegative ? elapsed : null;
+  }
+
+  double? get meterVoltage {
+    if (!_meterOnline ||
+        (protocol == RobotProtocol.api40
+            ? requestLatency == null
+            : !jointTelemetryFresh)) {
+      return null;
+    }
+    final value = status?.batteryVolts;
+    return value != null && value.isFinite && value > 0 && value < 100
+        ? value
+        : null;
+  }
+
+  // Expire values even if an open stream goes quiet. One local deadline
+  // per session, independent of the existing network poll cadence.
+  void _scheduleMeterExpiry({Duration? after}) {
+    _meterExpiry?.cancel();
+    final sample = _sampleAt;
+    if (sample == null || !_meterOnline) return;
+    final now = _clock.elapsed;
+    final expiries = [
+      sample + telemetryTimeout,
+      if (protocol == RobotProtocol.api40)
+        ?_healthExpiry
+      else ...[
+        ?_jointExpiry,
+        if (_httpAt case final at?) at + telemetryTimeout,
+      ],
+    ].where((v) => v > now && (after == null || v > after));
+    if (expiries.isEmpty) return;
+    final next = expiries.reduce((a, b) => a < b ? a : b);
+    _meterExpiry = Timer(next - now, () {
+      _scheduleMeterExpiry(after: next);
+      _notify();
+    });
+  }
+
+  void _recordHttp(Duration start, RobotStatus result) {
+    if (!result.online) {
+      _httpElapsed = _httpAt = null;
+      return;
+    }
+    final now = _clock.elapsed;
+    _httpAt = now;
+    _httpElapsed = now - start;
+  }
+
   bool _polling = false, _asleep = false, _disposed = false;
   bool _actionPending = false;
 
@@ -160,6 +242,7 @@ class RobotSession extends ChangeNotifier {
     RobotEndpoint target, {
     String? expectedName,
     String? expectedSerial,
+    bool singleAttempt = false,
   }) async {
     if (_disposed) return;
     _asleep = false;
@@ -167,7 +250,7 @@ class RobotSession extends ChangeNotifier {
     _expectedName = expectedName;
     _expectedSerial = expectedSerial;
     _retryCount = 0;
-    await _connect(target, retry: false);
+    await _connect(target, retry: false, singleAttempt: singleAttempt);
   }
 
   Future<void> retryConnection() async {
@@ -177,7 +260,11 @@ class RobotSession extends ChangeNotifier {
     await _connect(target, retry: true);
   }
 
-  Future<void> _connect(RobotEndpoint target, {required bool retry}) async {
+  Future<void> _connect(
+    RobotEndpoint target, {
+    required bool retry,
+    bool singleAttempt = false,
+  }) async {
     final generation = ++_generation;
     final old = _api;
     _api = null;
@@ -193,6 +280,7 @@ class RobotSession extends ChangeNotifier {
     _jointExpiry = null;
     releaseConfirmation = ReleaseConfirmation.idle;
     _connectionAttempts++;
+    verifiedSerial = null;
     status = null;
     hello = null;
     capabilities = const RobotCapabilities();
@@ -210,13 +298,16 @@ class RobotSession extends ChangeNotifier {
       final identity = await api.connect();
       if (!_current(generation, api)) return;
       final name = _expectedName;
-      if (name != null) {
+      RobotHello? native = identity.protocol == RobotProtocol.api40
+          ? identity
+          : null;
+      if (name != null || _expectedSerial != null) {
         if (identity.protocol == RobotProtocol.mobileV340 ||
             (identity.protocol == RobotProtocol.api40Bridge &&
                 api is! AdaptiveRobotApi)) {
           throw const RobotException(RobotFailure.identityMismatch);
         }
-        final native =
+        native =
             identity.protocol == RobotProtocol.api40Bridge &&
                 api is AdaptiveRobotApi
             ? await api.verifyNativeIdentity()
@@ -224,14 +315,30 @@ class RobotSession extends ChangeNotifier {
         if (!_current(generation, api)) return;
         final serial = _expectedSerial;
         if (native.protocol != RobotProtocol.api40 ||
-            native.hostname != name ||
+            (name != null && native.hostname != name) ||
             (serial != null && native.serial != serial)) {
           throw const RobotException(RobotFailure.identityMismatch);
         }
+      } else if (identity.protocol == RobotProtocol.api40Bridge &&
+          api is AdaptiveRobotApi) {
+        // A manually selected bridge can still work without native discovery.
+        try {
+          native = await api.verifyNativeIdentity();
+        } catch (_) {}
+        if (!_current(generation, api)) return;
       }
+      final started = _clock.elapsed;
       final snapshot = await api.readStatus();
       if (!_current(generation, api)) return;
+      if (singleAttempt && !snapshot.online) {
+        throw const RobotException(RobotFailure.unavailable);
+      }
+      verifiedSerial = usableSerial(native?.serial);
+      _expectedSerial ??= verifiedSerial;
       hello = identity;
+      if (identity.protocol != RobotProtocol.api40) {
+        _recordHttp(started, snapshot);
+      }
       _verifiedGeneration = generation;
       capabilityState = RobotCapabilityState.checking;
       state = RobotConnectionState.connected;
@@ -246,8 +353,9 @@ class RobotSession extends ChangeNotifier {
         api,
         _failureLabel(error),
         retry:
-            error is! RobotException ||
-            error.kind != RobotFailure.identityMismatch,
+            !singleAttempt &&
+            (error is! RobotException ||
+                error.kind != RobotFailure.identityMismatch),
       );
     }
   }
@@ -367,26 +475,41 @@ class RobotSession extends ChangeNotifier {
     if (_polling) return;
     _polling = true;
     final startedAt = _sampleSequence;
+    final started = _clock.elapsed;
     try {
       final sample = await api.readStatus();
-      if (_current(generation, api) &&
-          (sample.statusTickMs != null ||
-              sample.timestamp != null ||
-              startedAt == _sampleSequence)) {
+      if (!_current(generation, api)) return;
+      if (protocol != RobotProtocol.api40) _recordHttp(started, sample);
+      final beforeApply = _sampleSequence;
+      if (sample.statusTickMs != null ||
+          sample.timestamp != null ||
+          startedAt == _sampleSequence) {
         _applyStatus(sample);
       }
+      if (_sampleSequence == beforeApply && protocol != RobotProtocol.api40) {
+        _scheduleMeterExpiry();
+        _notify();
+      }
     } on RobotException catch (error) {
+      if (_current(generation, api)) _clearHttp();
       if (_current(generation, api) &&
           (error.kind == RobotFailure.unauthorized || !telemetryFresh)) {
         _loseConnection(generation, api, _failureLabel(error));
       }
     } catch (_) {
+      if (_current(generation, api)) _clearHttp();
       if (_current(generation, api) && !telemetryFresh) {
         _loseConnection(generation, api, (strings) => strings.robotUnreachable);
       }
     } finally {
       if (_current(generation, api)) _polling = false;
     }
+  }
+
+  void _clearHttp() {
+    if (_httpAt == null) return;
+    _httpAt = _httpElapsed = null;
+    _notify();
   }
 
   void _applyStatus(RobotStatus sample) {
@@ -426,6 +549,8 @@ class RobotSession extends ChangeNotifier {
     }
     status = sample;
     _sampleAt = arrived;
+    if (!sample.online) _httpAt = _httpElapsed = null;
+    _scheduleMeterExpiry();
     _sampleSequence++;
     _receivedSamples++;
     if ((sample.physicalGamepad == true && old?.physicalGamepad != true) ||
@@ -474,6 +599,8 @@ class RobotSession extends ChangeNotifier {
   }
 
   void _stopMonitoring() {
+    _meterExpiry?.cancel();
+    _httpAt = _httpElapsed = null;
     _retryTimer?.cancel();
     _retryTimer = null;
     _statusTimer?.cancel();

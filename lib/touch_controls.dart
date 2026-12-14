@@ -9,6 +9,7 @@ class TouchStick extends StatefulWidget {
   const TouchStick({
     super.key,
     required this.label,
+    this.showLabel = true,
     required this.enabled,
     required this.onUpdate,
     required this.onStart,
@@ -16,6 +17,7 @@ class TouchStick extends StatefulWidget {
   });
 
   final String label;
+  final bool showLabel;
   final bool enabled;
   final ValueChanged<Offset> onUpdate;
   final VoidCallback onStart, onCancel;
@@ -101,15 +103,16 @@ class _TouchStickState extends State<TouchStick> {
             );
           },
         ),
-        Padding(
-          padding: const EdgeInsets.only(top: 3),
-          child: Text(
-            widget.label,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(color: colors.onSurfaceVariant),
+        if (widget.showLabel)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              widget.label,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: colors.onSurfaceVariant),
+            ),
           ),
-        ),
       ],
     );
   }

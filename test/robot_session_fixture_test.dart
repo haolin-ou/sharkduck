@@ -56,6 +56,22 @@ void main() {
     expect(session.feedback, isNull);
   });
 
+  test('status latency measures a delayed HTTP response and clears on disconnect', () async {
+    await fixture.scenario({
+      'fault': {'path': _status, 'gate': 'status-latency'},
+    });
+    final connected = session.connect(fixture.endpoint);
+    await fixture.waitForRequest(_status);
+    expect(session.requestLatency, isNull);
+    await Future<void>.delayed(const Duration(milliseconds: 75));
+    await fixture.scenario({'open_gate': 'status-latency'});
+    await connected;
+    expect(session.requestLatency, greaterThanOrEqualTo(const Duration(milliseconds: 70)));
+    await session.disconnect();
+    expect(session.requestLatency, isNull);
+    expect(session.meterVoltage, isNull);
+  });
+
   test('current hello failures remain observable', () async {
     await fixture.scenario({
       'fault': {'path': _hello, 'code': 503},

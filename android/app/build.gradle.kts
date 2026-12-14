@@ -49,6 +49,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // Same artifact as flutter_webrtc 1.7.0, for its remote VideoSink.
+    implementation("io.github.webrtc-sdk:android:150.7871.09")
+}
+
 flutter {
     source = "../.."
 }

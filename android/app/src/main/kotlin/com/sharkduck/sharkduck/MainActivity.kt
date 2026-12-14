@@ -9,6 +9,9 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -20,6 +23,7 @@ import io.flutter.plugin.common.StandardMethodCodec
 import java.util.UUID
 
 class MainActivity : FlutterActivity() {
+    private var gallery: DuckCapture? = null
     private val handler = Handler(Looper.getMainLooper())
     private val results = linkedMapOf<BluetoothDevice, NearbyRobot>()
     private var provisioning: DuckProvisioningGatt? = null
@@ -49,7 +53,22 @@ class MainActivity : FlutterActivity() {
         MethodChannel(engine.dartExecutor.binaryMessenger, "sharkduck/discovery")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "scan", "scanRobots" -> requestScan(result, call.method == "scanRobots")
+                    "scan", "scanRobots" -> requestScan(result, call.method == "scanRobots", call.arguments == true)
+                    "openSettings" -> {
+                        val intent = if (call.arguments == true) {
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                        } else {
+                            Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                        }
+                        try {
+                            startActivity(intent)
+                            result.success(null)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            result.error("unavailable", null, null)
+                        } catch (_: SecurityException) {
+                            result.error("unavailable", null, null)
+                        }
+                    }
                     "cancel" -> {
                         finishScan()
                         result.success(null)
@@ -58,6 +77,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         val messenger = engine.dartExecutor.binaryMessenger
+        gallery = DuckCapture(this, messenger)
         val provisioningChannel = MethodChannel(messenger, "sharkduck/ble-provisioning")
         val gatt = DuckProvisioningGatt(this, handler, provisioningChannel)
         provisioning = gatt
@@ -112,7 +132,7 @@ class MainActivity : FlutterActivity() {
                         val nickname = recentDevice.getString("nickname", null)
                         result.success(
                             if (address != null && nickname != null) {
-                                mapOf("address" to address, "nickname" to nickname)
+                                mapOf("address" to address, "nickname" to nickname, "serial" to recentDevice.getString("serial", null).orEmpty())
                             } else null
                         )
                     }
@@ -127,12 +147,13 @@ class MainActivity : FlutterActivity() {
                             recentDevice.edit()
                                 .putString("address", address)
                                 .putString("nickname", nickname)
+                                .putString("serial", call.argument<String>("serial"))
                                 .apply()
                             result.success(null)
                         }
                     }
                     "clear" -> {
-                        recentDevice.edit().remove("address").remove("nickname").apply()
+                        recentDevice.edit().remove("address").remove("nickname").remove("serial").apply()
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -164,7 +185,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun requestScan(result: MethodChannel.Result, rich: Boolean) {
+    private fun requestScan(result: MethodChannel.Result, rich: Boolean, automatic: Boolean) {
         if (pending != null || waitingForPermission || provisioning?.isOpen == true) {
             result.error("busy", null, null)
             return
@@ -186,6 +207,8 @@ class MainActivity : FlutterActivity() {
         }
         if (missing.isEmpty()) {
             beginScan()
+        } else if (automatic) {
+            finishScan("permission")
         } else {
             waitingForPermission = true
             requestPermissions(missing.toTypedArray(), PERMISSION_REQUEST)
@@ -325,12 +348,14 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        gallery?.interrupt()
         provisioning?.close()
         if (!waitingForPermission) finishScan()
         super.onStop()
     }
 
     override fun onDestroy() {
+        gallery?.interrupt()
         provisioning?.close()
         results.clear()
         finishScan()

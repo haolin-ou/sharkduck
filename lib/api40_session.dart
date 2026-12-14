@@ -122,7 +122,7 @@ class Api40Session {
   StreamSubscription<JsonMap>? _packets;
   Timer? _summaryTimer;
   JsonMap? _policies, _health;
-  Duration? _summaryAt, _receivedAt;
+  Duration? _summaryAt, _receivedAt, _healthAt, _healthLatency;
   Future<void>? _summary;
   RobotStatus? _latest;
   String? _hostname, _version;
@@ -189,7 +189,11 @@ class Api40Session {
     );
     return RobotHello(
       hostname: _hostname!,
-      serial: safeString(producer['serial']),
+      serial:
+          producer['serial'] is String &&
+              safeString(producer['serial']) == producer['serial']
+          ? producer['serial'] as String
+          : null,
       version: _version ?? 'API 40',
       setupHotspot: false,
       protocol: RobotProtocol.api40,
@@ -223,12 +227,19 @@ class Api40Session {
 
   Future<void> _fetchSummary() async {
     if (_closed) return;
+    final started = _clock.elapsed;
     final rows = await Future.wait<JsonMap?>([
-      _optionalRead('robot.health'),
+      _optionalRead('robot.health').then((health) {
+        if (!_closed) {
+          _health = health;
+          _healthAt = health == null ? null : _clock.elapsed;
+          _healthLatency = health == null ? null : _healthAt! - started;
+        }
+        return health;
+      }),
       _optionalRead('robot.policies'),
     ]);
     if (_closed) return;
-    _health = rows[0];
     _policies = rows[1];
     _summaryAt = _clock.elapsed;
   }
@@ -310,12 +321,18 @@ class Api40Session {
     final summaryAt = _summaryAt;
     final summaryFresh =
         summaryAt != null && now - summaryAt < const Duration(seconds: 5);
+    final healthAt = _healthAt;
+    final healthAge = healthAt == null ? null : now - healthAt;
+    final healthFresh =
+        healthAge != null && healthAge < const Duration(seconds: 5);
     final status = projectApi40Status(
       data,
       stateTickMs: tick,
       hostname: _hostname!,
       firmware: _version,
-      health: summaryFresh ? _health : null,
+      health: healthFresh ? _health : null,
+      healthLatency: healthFresh ? _healthLatency : null,
+      healthAge: healthAge ?? Duration.zero,
       policies: summaryFresh ? _policies : null,
     );
     _lastTick = tick;
@@ -356,6 +373,8 @@ RobotStatus projectApi40Status(
   required String hostname,
   String? firmware,
   JsonMap? health,
+  Duration? healthLatency,
+  Duration healthAge = Duration.zero,
   JsonMap? policies,
 }) {
   final source = data['joints'];
@@ -382,6 +401,8 @@ RobotStatus projectApi40Status(
     hostname: hostname,
     firmware: firmware,
     mode: safeString(policies?['mode']),
+    healthLatency: healthLatency,
+    healthAge: healthAge,
     batteryVolts: finiteDouble(asMap(health?['battery'])?['volts']),
     hottestServo: finiteDouble(asMap(health?['motors'])?['max_c']),
     cpuTemperature: finiteDouble(health?['cpu_temp_c']),

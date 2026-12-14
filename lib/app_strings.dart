@@ -49,7 +49,7 @@ class AppStrings {
   String get bleSetup => _text('蓝牙配网', 'Set up Wi-Fi over Bluetooth');
   String bleUnnamed(int number) => _text('附近鸭鸭 $number', 'Nearby duck $number');
   String get bleNeedsNetwork =>
-      _text('未广播可用 IP', 'No Wi-Fi address advertised');
+      _text('尚未确认联网 · 点按设置 Wi-Fi', 'Network unconfirmed · Tap to set up Wi-Fi');
   String get bleDeviceBusy => _text(
     '鸭鸭暂不能接受蓝牙连接，请重新搜索。',
     'This duck is not accepting Bluetooth connections. Search again.',
@@ -127,11 +127,40 @@ class AppStrings {
       _text('尚未取得可用的局域网 IP。', 'A usable LAN address is still unavailable.');
   String get bleSetupFailed => _text('蓝牙配网失败。', 'Bluetooth setup failed.');
   String get bleUnsupportedChoice => _text('不支持此网络', 'Unsupported network');
-  String get searchNearby => _text('搜索附近鸭鸭', 'Search nearby');
+  String get firstDuckHint => _text(
+    '打开鸭鸭的电源。允许查找附近设备后，选择你的鸭鸭。',
+    'Turn on your duck. Allow nearby device access, then choose your duck.',
+  );
+  String get connectingHint =>
+      _text('正在核对鸭鸭的连接状态。', 'Checking the connection to your duck.');
+  String get scanHint =>
+      _text('请保持鸭鸭开机并靠近手机。', 'Keep your duck on and close to your phone.');
+  String get openBluetoothSettings =>
+      _text('打开蓝牙设置', 'Open Bluetooth settings');
+  String get openAppSettings => _text('打开应用设置', 'Open app settings');
+  String get openSettingsManually => _text(
+    '请在手机设置中手动调整后重试。',
+    'Open your phone settings manually, then try again.',
+  );
+  String get networkRecovery => _text(
+    '还没连上你的鸭鸭。请确认它已开机，并与手机连上同一 Wi-Fi。',
+    'Could not reconnect. Check that your duck is on and shares your Wi-Fi.',
+  );
+  String get searchNearby => _text('添加鸭鸭', 'Add a duck');
+  String get advancedSettings => _text('高级设置', 'Advanced settings');
+  String get findingDuck => _text('正在寻找你的鸭鸭…', 'Looking for your duck…');
+  String get confirmDuck => _text(
+    '无法自动确认身份，请手动选择鸭鸭。',
+    'Choose your duck manually. Its identity could not be verified automatically.',
+  );
+  String get chooseAgain => _text(
+    '没能确认是你的鸭鸭。请核对并选择，或靠近后重试。',
+    'Could not verify your duck. Check the list or move closer and try again.',
+  );
+  String get retrySearch => _text('重新搜索', 'Search again');
   String get nearbySetup =>
       _text('开启蓝牙，靠近鸭鸭', 'Move closer with Bluetooth\u00a0on');
-  String get nearbyPickDevice =>
-      _text('点选地址，确认能连上鸭鸭。', 'Tap an address to connect.');
+  String get nearbyPickDevice => _text('选择你的鸭鸭', 'Choose your duck');
   String get manualSetup => _text('手动输入 IP', 'Enter IP manually');
   String get recentConnection => _text('最近连接', 'Last connected');
   String get removeRecent => _text('移除最近设备', 'Remove recent device');
@@ -155,9 +184,38 @@ class AppStrings {
   );
   String get retryConnection => _text('立即重试', 'Retry now');
   String get connectionNextStep => _text(
-    '确认鸭鸭已开机、手机和鸭鸭在同一网络。若刚换过网络，重新搜索获取当前 IP。',
-    'Check that the duck is on and both devices are on the same network. Search again for its current IP if the network changed.',
+    '确认鸭鸭已开机、手机和鸭鸭在同一网络。换过网络后，请重新搜索。',
+    'Check that the duck is on and both devices are on the same network. Search again if the network changed.',
   );
+  String get statusMeter => _text('状态', 'Status');
+  String get healthMeter => _text('健康', 'Health');
+  String get statusDurationHint => _text(
+    '最近一次状态请求到返回的耗时，含响应解析。',
+    'Latest status request time, including response parsing.',
+  );
+  String get healthDurationHint => _text(
+    '最近一次设备健康查询到返回的耗时，含响应解析。',
+    'Latest device health request time, including response parsing.',
+  );
+  String get meterVideoLive => _text('视频开', 'Live');
+  String get meterVideoOff => _text('视频关', 'Off');
+  String get meterVideoWaiting => _text('视频连接中', 'Starting');
+  String get meterVideoLost => _text('视频中断', 'Lost');
+  String get capturePhoto => _text('拍照', 'Take photo');
+  String get recordVideo => _text('无声录像', 'Record silent video');
+  String get stopRecording => _text('停止录像', 'Stop recording');
+  String get photoSaved => _text('照片已存入相册', 'Photo saved to gallery');
+  String get videoSaved => _text('无声视频已存入相册', 'Silent video saved to gallery');
+  String get captureFailed => _text(
+    '未确认保存，请检查相册后重试。',
+    'Save unconfirmed. Check your gallery and retry.',
+  );
+  String get captureSpace =>
+      _text('存储空间不足，请清理后重试。', 'Free up storage and try again.');
+  String get capturePermission =>
+      _text('请允许存储权限后重试。', 'Allow storage access, then retry.');
+  String get captureSaving => _text('正在保存…', 'Saving…');
+  String get captureStarting => _text('准备录像…', 'Starting recording…');
   String get videoIdle => _text('视频待机', 'Video off');
   String get videoConnecting => _text('正在等待画面', 'Waiting for video');
   String get videoLive => _text('实时画面', 'Live video');
@@ -166,6 +224,12 @@ class AppStrings {
   String get closeVideo => _text('关闭视频', 'Close video');
   String get retryVideo => _text('重试视频', 'Retry video');
   String get openVideo => _text('打开视频', 'Open video');
+  String get enterFullscreen => _text('全屏驾驶', 'Full-screen drive');
+  String get exitFullscreen => _text('退出全屏', 'Exit full screen');
+  String get fullscreenNoVideo =>
+      _text('视频已中断，摇杆已停用。', 'Video unavailable. Sticks disabled.');
+  String get fullscreenPreparing =>
+      _text('返回驾驶页完成准备与站立。', 'Return to Drive for power-on prep and standing.');
   String get rotateVideo => _text('旋转视频 90°', 'Rotate video 90°');
   String get servosRelaxed => _text('舵机已卸力', 'Servo torque released');
   String get standingReady => _text('站立控制就绪', 'Standing control ready');
@@ -215,8 +279,8 @@ class AppStrings {
   String get rise => _text('起身', 'Rise');
   String get sit => _text('坐下', 'Sit');
   String get releasePending => _text(
-    '输入已回中，设备释放回执待确认。',
-    'Input is neutral. The robot has not confirmed control release.',
+    '先确认鸭鸭已停稳，再断开重连。',
+    'Check that your duck has stopped, then disconnect and reconnect.',
   );
   String get head => _text('头部', 'Head');
   String get walk => _text('行走', 'Walk');
@@ -268,47 +332,68 @@ class AppStrings {
   String get diagnostics => _text('诊断', 'Diagnostics');
   String get copiedSummary => _text('已复制诊断摘要', 'Diagnostics summary copied');
   String get copySummary => _text('复制摘要', 'Copy summary');
-  String get controlAvailable => _text('可领取控制', 'Control available');
+  String get startControl => _text('开始操控', 'Start controlling');
+  String get controlAvailable => _text('可开始操控', 'Ready to control');
+  String get controlReadOnly => _text('仅可查看', 'View only');
+  String get controlStale => _text('遥测已过期', 'Telemetry out of date');
+  String get controlFaultLabel => _text('控制异常', 'Control fault');
+  String get unconfirmedStop => _text('回中未确认', 'Stop unconfirmed');
+  String get confirmingStop => _text('正在确认回中', 'Confirming stop');
+  String get controlStartHint => _text(
+    '点按后启用本机操作，不会自动上电。',
+    'Enable controls on this phone. Power stays unchanged.',
+  );
+  String get controlViewHint => _text(
+    '可查看视频和遥测。操控需设备端支持。',
+    'View video and telemetry. Control requires device support.',
+  );
+  String get controlBusyHint =>
+      _text('请等待对方释放控制。', 'Wait for the other controller to release control.');
+  String get gamepadHint =>
+      _text('请等待实体手柄释放控制。', 'Wait for the gamepad to release control.');
+  String get staleHint => _text(
+    '请等待数据更新。若一直没有更新，请重连。',
+    'Wait for fresh data. Reconnect if updates do not resume.',
+  );
+  String get activeControlHint =>
+      _text('点按「回中」停止本机输入。', 'Tap Stop input to end control from this phone.');
+  String get waitForStop =>
+      _text('请等待鸭鸭确认停止输入。', 'Wait for the duck to confirm the stop.');
+  String get checkControlHint => _text(
+    '请检查设备状态，确认安全后再操控。',
+    'Check the duck and its surroundings before using the controls.',
+  );
+
   String get localControl => _text('本机正在控制', 'This device has control');
   String get physicalPriority => _text('实体手柄优先', 'Physical gamepad priority');
   String get controlUnavailable => _text('控制未就绪', 'Control unavailable');
   String get driveFocus => _text('驾驶控制', 'Driving controls');
-  String get noNearbyDevice => _text(
-    '附近暂无设备。也可以手动输入地址。',
-    'No nearby devices found. You can enter the address manually.',
-  );
-  String get bluetoothPermissionDenied => _text(
-    '附近设备权限未授予。可手动输入地址。',
-    'Bluetooth permission was denied. You can enter the address manually.',
-  );
-  String get bluetoothDisabled => _text(
-    '请开启蓝牙，或手动输入地址。',
-    'Turn on Bluetooth or enter the address manually.',
-  );
-  String get bluetoothUnavailable => _text(
-    '暂时无法搜索，可以手动输入地址。',
-    'Could not search nearby devices. You can enter the address manually.',
-  );
+  String get noNearbyDevice => _text('附近暂无设备。', 'No nearby devices found.');
+  String get bluetoothPermissionDenied =>
+      _text('附近设备权限未授予。', 'Bluetooth permission was denied.');
+  String get bluetoothDisabled => _text('蓝牙尚未开启。', 'Bluetooth is off.');
+  String get bluetoothUnavailable =>
+      _text('暂时无法搜索。', 'Could not search nearby devices.');
   String get bluetoothBusy => _text('正在搜索附近设备', 'Searching nearby devices');
   String get noNearbyNextStep => _text(
-    '确认鸭鸭已开机，打开手机蓝牙并靠近鸭鸭后再搜。可以在鸭鸭联网前使用蓝牙配网。',
-    'Turn on the duck and your phone’s Bluetooth, then move closer and search again. You can set up Wi-Fi over Bluetooth while the duck is offline.',
+    '未收到鸭鸭的蓝牙广播。请确认鸭鸭已开机，靠近后再搜。',
+    'No Bluetooth signal from a duck. Turn it on, move closer and search again.',
   );
   String get bluetoothPermissionNextStep => _text(
     '在系统设置的 SharkDuck 应用权限中允许“附近设备”（旧版 Android 为“位置”），然后重试。',
     'In Android settings, allow Nearby devices for SharkDuck (Location on older Android), then search again.',
   );
   String get bluetoothNextStep => _text(
-    '在系统快捷设置中开启蓝牙，再搜索附近鸭鸭。',
-    'Turn on Bluetooth in Android Quick Settings, then search again.',
+    '开启蓝牙后，返回这里再搜一次。',
+    'Turn on Bluetooth, then return here and search again.',
   );
   String get bluetoothBusyNextStep => _text(
     '先完成系统权限提示，再重试搜索。',
     'Finish the Android permission prompt, then search again.',
   );
   String get bluetoothSearchNextStep => _text(
-    '可稍后再搜索，或从路由器的已连接设备中查找鸭鸭的 IP。',
-    'Try again later, or look up the duck’s IP in your router’s connected devices.',
+    '请稍后再搜索，或在高级设置中手动连接。',
+    'Try again later or connect manually in Advanced settings.',
   );
   String get releaseWarning => _text(
     '舵机释放后鸭鸭可能倒下。扶稳机身，再确认卸力。',
@@ -322,6 +407,10 @@ class AppStrings {
   String get capabilitiesUnavailable => _text(
     '暂时无法确认设备的控制能力。检查连接后重试。',
     'Could not verify control support. Check the connection and try again.',
+  );
+  String get retryCapabilitiesHint => _text(
+    '请在动作与摇杆中重新检查控制能力。',
+    'Retry the control check in Actions and sticks.',
   );
   String get retryCapabilities => _text('重新检查控制能力', 'Check control again');
   String get timedControlUnavailable => _text(
@@ -374,6 +463,10 @@ class AppStrings {
   String get videoCameraUnavailable => _text(
     '无法连接视频信令。确认设备已启用摄像头。',
     'Could not connect to video signaling. Check that the camera is enabled on the device.',
+  );
+  String get videoStalled => _text(
+    '无法确认画面仍在更新。请检查网络后重试视频。',
+    'Video updates could not be verified. Check your connection and retry video.',
   );
   String get videoTransportLost =>
       _text('视频传输已断开', 'The video stream was disconnected');

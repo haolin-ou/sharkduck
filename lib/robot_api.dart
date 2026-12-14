@@ -156,6 +156,8 @@ class RobotStatus {
     this.phase,
     this.hostname,
     this.batteryVolts,
+    this.healthLatency,
+    this.healthAge = Duration.zero,
     this.cpuTemperature,
     this.hottestServo,
     this.servoOnline,
@@ -247,6 +249,8 @@ class RobotStatus {
 
   final bool online;
   final String? firmware, mode, phase, hostname, inputMode, torqueState;
+  final Duration? healthLatency;
+  final Duration healthAge;
   final double? batteryVolts, cpuTemperature, hottestServo, sampleAgeMs;
   final int? servoOnline, servoTotal;
   final bool servoSampleFresh, jointStatusFresh;
@@ -389,6 +393,20 @@ JsonMap? asMap(Object? value) => value is JsonMap ? value : null;
 bool? asBool(Object? value) => value is bool ? value : null;
 double? finiteDouble(Object? value) =>
     value is num && value.isFinite ? value.toDouble() : null;
+
+String? usableSerial(String? value) {
+  if (value == null || safeString(value) != value || value.trim() != value) {
+    return null;
+  }
+  final compact = value.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
+  if (compact.isEmpty ||
+      RegExp(
+        r'^(0+|f+|unknown|none|null|na|default|undefined|unavailable|notset|notavailable|serial|1234567890?)$',
+      ).hasMatch(compact)) {
+    return null;
+  }
+  return value;
+}
 
 String? safeString(Object? value) {
   if (value is! String || value.isEmpty || value.length > 160) return null;

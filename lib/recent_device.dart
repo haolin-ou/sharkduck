@@ -5,10 +5,16 @@ import 'package:flutter/services.dart';
 import 'robot_api.dart';
 
 class RecentDevice {
-  const RecentDevice({required this.endpoint, required this.nickname});
+  const RecentDevice({
+    required this.endpoint,
+    required this.nickname,
+    this.serial,
+  });
 
   final RobotEndpoint endpoint;
   final String nickname;
+  final String? serial;
+  String? get verifiedSerial => usableSerial(serial);
 }
 
 abstract interface class RecentDeviceStore {
@@ -33,6 +39,7 @@ class AndroidRecentDeviceStore implements RecentDeviceStore {
       return RecentDevice(
         endpoint: RobotEndpoint.parse(address),
         nickname: nickname,
+        serial: usableSerial(data?['serial']),
       );
     } on FormatException {
       return null;
@@ -45,6 +52,7 @@ class AndroidRecentDeviceStore implements RecentDeviceStore {
     await _channel.invokeMethod<void>('save', {
       'address': device.endpoint.toString(),
       'nickname': device.nickname,
+      if (device.verifiedSerial != null) 'serial': device.verifiedSerial,
     });
   }
 

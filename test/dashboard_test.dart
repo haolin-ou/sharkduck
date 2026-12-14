@@ -17,6 +17,12 @@ import 'package:sharkduck/robot_video.dart';
 import 'package:sharkduck/touch_controls.dart';
 
 void main() {
+  _automaticTests();
+  _driveMetersTests();
+  _controlStatusTests();
+  _fullscreenTests();
+  _captureTests();
+  _firstDiscoveryTests();
   _testLocales();
   _testLanguageSettings();
   _testBluetoothProvisioning();
@@ -47,6 +53,10 @@ void main() {
 
         harness.receive(_readyStatus(controlFault: true));
         await tester.pumpAndSettle();
+        expect(
+          find.text(AppStrings(language).controlFaultLabel),
+          findsOneWidget,
+        );
         final reason = find.text(
           english
               ? 'Device control link fault. Neutral input is unconfirmed. Recover control on the device.'
@@ -90,6 +100,7 @@ void main() {
           find.text(english ? 'API 40 · view only' : 'API 40 · 只读'),
           findsOneWidget,
         );
+        expect(find.text(AppStrings(language).controlReadOnly), findsOneWidget);
         final reason = find.text(
           english
               ? 'Built-in camera and telemetry are available. Sticks and actions need the device-side control adapter.'
@@ -242,6 +253,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       final typing = _Harness();
       await typing.open(tester, const Size(640, 320));
+      await _showManual(tester);
       final address = find.byKey(const Key('robot-address'));
       await tester.enterText(address, '192.168.1.50');
       tester.view.viewInsets = const FakeViewPadding(bottom: 135);
@@ -259,7 +271,7 @@ void main() {
     await harness.open(tester, const Size(640, 320));
     expect(find.text('SharkDuck · 鲨鱼鸭'), findsOneWidget);
     expect(
-      find.byKey(const Key('robot-address')).hitTestable(),
+      find.byKey(const Key('search-nearby')).hitTestable(),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
@@ -332,6 +344,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 130));
       expect(harness.frames, hasLength(stoppedAt));
       await oldFinger.up();
+      await _tapControl(tester, 'start-control');
       final (newLeft, _) = await harness.pads(tester);
       final newFinger = await tester.startGesture(newLeft, pointer: 22);
       await newFinger.moveTo(newLeft + const Offset(0, 25));
@@ -496,7 +509,10 @@ void main() {
     expect(liveVideo, findsOneWidget);
     final frame = tester.getSize(liveVideo);
     expect(frame.width / frame.height, closeTo(16 / 9, .01));
-    await tester.tap(find.byTooltip('旋转视频 90°'));
+    final rotate = find.byTooltip('旋转视频 90°');
+    await tester.ensureVisible(rotate);
+    await tester.pumpAndSettle();
+    await tester.tap(rotate.hitTestable());
     await tester.pumpAndSettle();
     expect(harness.video.quarterTurns, 1);
     expect(harness.connections, 1);
@@ -638,6 +654,8 @@ class _Harness {
   LanguagePreferenceStore? languageStore;
   final connectedEndpoints = <RobotEndpoint>[];
   Future<RobotHello> Function()? connectRobot;
+  int arms = 0;
+  final statusReads = <RobotEndpoint>[];
   Future<RobotStatus> Function()? readRobotStatus;
   Future<RobotCapabilities> Function()? readRobotCapabilities;
   RobotStatus status = _readyStatus();
@@ -652,6 +670,7 @@ class _Harness {
   );
   List<String> skills = const ['sit_toggle'];
   ControlReply commandReply = const ControlReply(accepted: true);
+  Future<ControlReply>? delayedRelease;
   ControlReply releaseReply = const ControlReply(
     accepted: true,
     ownsInput: false,
@@ -664,7 +683,11 @@ class _Harness {
     samples.add(value);
   }
 
-  Future<void> open(WidgetTester tester, Size size) async {
+  Future<void> open(
+    WidgetTester tester,
+    Size size, {
+    bool settle = true,
+  }) async {
     addTearDown(samples.close);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -685,10 +708,16 @@ class _Harness {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+      await tester.pump();
+    }
   }
 
   Future<void> connect(WidgetTester tester) async {
+    await _showManual(tester);
     await tester.enterText(
       find.byKey(const Key('robot-address')),
       '192.168.1.50',
@@ -718,6 +747,7 @@ class _Harness {
 }
 
 RobotStatus _readyStatus({
+  double? volts = 7.2,
   bool physicalGamepad = false,
   bool controlFault = false,
   bool controlled = false,
@@ -728,7 +758,7 @@ RobotStatus _readyStatus({
   online: online,
   mode: 'motion',
   phase: 'control',
-  batteryVolts: 7.2,
+  batteryVolts: volts,
   servoOnline: 15,
   servoTotal: 15,
   servoSampleFresh: true,
@@ -765,6 +795,7 @@ class _TestRobot implements RobotApi {
 
   @override
   Future<RobotStatus> readStatus() async {
+    harness.statusReads.add(endpoint);
     final read = harness.readRobotStatus;
     return read == null ? harness.status : await read();
   }
@@ -786,7 +817,10 @@ class _TestRobot implements RobotApi {
     String client,
     int seq, {
     InputCancellation? cancellation,
-  }) async => ControlReply(accepted: true, permit: 'test-arm-$seq');
+  }) async {
+    harness.arms++;
+    return ControlReply(accepted: true, permit: 'test-arm-$seq');
+  }
 
   @override
   Future<ControlReply> timedFrame(
@@ -808,7 +842,7 @@ class _TestRobot implements RobotApi {
   @override
   Future<ControlReply> timedRelease(String client, int seq) async {
     harness.released++;
-    return harness.releaseReply;
+    return await harness.delayedRelease ?? harness.releaseReply;
   }
 
   @override
@@ -839,6 +873,15 @@ class _NoNearbyRobots implements DeviceDiscovery {
 }
 
 class _TestVideo extends RobotVideo {
+  @override
+  String? get captureTrackId => 'fixture-track';
+  @override
+  String? get capturePeerId => 'fixture-peer';
+  void dropStream() {
+    phase = VideoPhase.failed;
+    notifyListeners();
+  }
+
   @override
   VideoPhase phase = VideoPhase.idle;
   @override
@@ -986,6 +1029,7 @@ void _testLocales() {
         final help = find.textContaining('http://10.42.0.1:8088');
         final toggle = label('网络连接帮助', 'Network connection help');
         expect(help, findsNothing);
+        await _showManual(tester);
         expect(find.byKey(const Key('robot-address')), findsOneWidget);
         expect(
           find.text(
@@ -1057,7 +1101,9 @@ void _testLocales() {
         final search = find.byKey(const Key('search-nearby'));
         expect(tester.widget(search), isA<FilledButton>());
         expect(find.byKey(const Key('recent-device-connect')), findsNothing);
-        expect(find.byKey(const Key('robot-address')), findsOneWidget);
+        expect(find.byKey(const Key('robot-address')), findsNothing);
+        expect(find.text(label('添加鸭鸭', 'Add a duck')), findsOneWidget);
+        expect(find.byKey(const Key('advanced-settings')), findsOneWidget);
         expect(harness.connections, 0);
 
         await _tapControl(tester, 'search-nearby', settle: false);
@@ -1109,6 +1155,7 @@ void _testLocales() {
         later.complete([endpoint]);
         await tester.pumpAndSettle();
         expect(find.byKey(ValueKey('nearby-device-$endpoint')), findsOneWidget);
+        await _showManual(tester);
         await _press(tester, AppStrings(language).networkSetupTitle);
         expect(
           find.text(AppStrings(language).manualAddressHelp),
@@ -1169,6 +1216,7 @@ void _testLocales() {
         harness.readRobotStatus = () async =>
             harness.connections == 1 ? invalid.future : _readyStatus();
         await harness.open(tester, const Size(390, 740));
+        await _showManual(tester);
         await tester.enterText(
           find.byKey(const Key('robot-address')),
           '192.168.1.50',
@@ -1212,6 +1260,7 @@ void _testLocales() {
           ..recentStore = store
           ..status = _readyStatus(online: false);
         await harness.open(tester, const Size(390, 740));
+        await _showManual(tester);
         await tester.enterText(
           find.byKey(const Key('robot-address')),
           '192.168.1.50',
@@ -1295,6 +1344,7 @@ void _testLocales() {
         final discovery = _ScriptedDiscovery();
         final harness = _Harness(language: language)..discovery = discovery;
         await harness.open(tester, const Size(640, 320));
+        await _showManual(tester);
         final address = find.byKey(const Key('robot-address'));
         expect(
           Localizations.localeOf(tester.element(address)).languageCode,
@@ -1321,7 +1371,7 @@ void _testLocales() {
         tester.view.resetViewInsets();
         final pendingScan = Completer<List<RobotEndpoint>>();
         discovery.pending = pendingScan.future;
-        await _press(tester, label('搜索附近鸭鸭', 'Search nearby'), settle: false);
+        await _tapControl(tester, 'search-nearby', settle: false);
         expect(find.text(label('取消搜索', 'Cancel search')), findsOneWidget);
         _expectLanguage(tester, english);
         await _press(tester, label('取消搜索', 'Cancel search'));
@@ -1334,39 +1384,34 @@ void _testLocales() {
         final errors = [
           (
             'permission',
-            '附近设备权限未授予。可手动输入地址。',
-            'Bluetooth permission was denied. You can enter the address manually.',
+            '附近设备权限未授予。',
+            'Bluetooth permission was denied.',
             strings.bluetoothPermissionNextStep,
           ),
           (
             'disabled',
-            '请开启蓝牙，或手动输入地址。',
-            'Turn on Bluetooth or enter the address manually.',
+            '蓝牙尚未开启。',
+            'Bluetooth is off.',
             strings.bluetoothNextStep,
           ),
           (
             'unexpected',
-            '暂时无法搜索，可以手动输入地址。',
-            'Could not search nearby devices. You can enter the address manually.',
+            '暂时无法搜索。',
+            'Could not search nearby devices.',
             strings.bluetoothSearchNextStep,
           ),
         ];
         for (final (code, zh, en, nextStep) in errors) {
           discovery.error = PlatformException(code: code);
-          await _press(tester, label('搜索附近鸭鸭', 'Search nearby'));
+          await _tapControl(tester, 'search-nearby');
           expect(find.text(label(zh, en)), findsOneWidget);
           expect(find.text(nextStep), findsOneWidget);
           _expectLanguage(tester, english);
         }
         discovery.error = null;
-        await _press(tester, label('搜索附近鸭鸭', 'Search nearby'));
+        await _tapControl(tester, 'search-nearby');
         expect(
-          find.text(
-            label(
-              '附近暂无设备。也可以手动输入地址。',
-              'No nearby devices found. You can enter the address manually.',
-            ),
-          ),
+          find.text(label('附近暂无设备。', 'No nearby devices found.')),
           findsOneWidget,
         );
         expect(find.text(strings.noNearbyNextStep), findsOneWidget);
@@ -1389,6 +1434,7 @@ void _testLocales() {
           _ => _testHello,
         };
         await harness.open(tester, const Size(640, 320));
+        await _showManual(tester);
         await tester.enterText(
           find.byKey(const Key('robot-address')),
           '192.168.1.50',
@@ -1405,7 +1451,8 @@ void _testLocales() {
         );
         expect(harness.connections, 1);
 
-        await _press(tester, label('连接', 'Connect'), settle: false);
+        await _showManual(tester);
+        await _tapControl(tester, 'manual-connect', settle: false);
         expect(
           find.text(label('机器人会话已过期', 'Robot session expired')),
           findsOneWidget,
@@ -1425,6 +1472,9 @@ void _testLocales() {
         expect(find.text('Stale duck'), findsNothing);
         expect(store.saves.single.nickname, 'fixture-duck');
 
+        expect(harness.arms, 0);
+        await _tapControl(tester, 'start-control');
+        expect(harness.arms, 0);
         final (left, _) = await harness.pads(tester);
         final held = await tester.startGesture(left, pointer: 31);
         await held.moveTo(left + const Offset(0, -24));
@@ -1577,15 +1627,7 @@ void _testLocales() {
         await tester.pump();
         await held.cancel();
         await tester.pumpAndSettle();
-        expect(
-          find.text(
-            label(
-              '输入已回中，设备释放回执待确认。',
-              'Input is neutral. The robot has not confirmed control release.',
-            ),
-          ),
-          findsOneWidget,
-        );
+        expect(find.text(AppStrings(language).releasePending), findsOneWidget);
         _expectLanguage(tester, english);
 
         await _press(tester, label('遥测', 'Telemetry'), first: true);
@@ -2169,7 +2211,7 @@ void _testLanguageSettings() {
     final store = _LanguageStore();
     final harness = _Harness()..languageStore = store;
     await harness.open(tester, const Size(390, 740));
-    final address = find.byKey(const Key('robot-address'));
+    final address = find.byKey(const Key('search-nearby'));
     expect(Localizations.localeOf(tester.element(address)).languageCode, 'en');
     expect(find.text('Connect to SharkDuck'), findsOneWidget);
     expect(store.saves, isEmpty);
@@ -2385,6 +2427,7 @@ void _testLanguageSettings() {
         ..languageStore = store
         ..discovery = discovery;
       await harness.open(tester, const Size(450, 800));
+      await _showManual(tester);
       final address = find.byKey(const Key('robot-address'));
       await tester.enterText(address, 'invalid-host');
       await tester.pump();
@@ -2399,14 +2442,9 @@ void _testLanguageSettings() {
       );
 
       await _tapControl(tester, 'search-nearby');
-      expect(
-        find.text(
-          'Bluetooth permission was denied. You can enter the address manually.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Bluetooth permission was denied.'), findsOneWidget);
       await _changeLanguage(tester, LanguagePreference.zh);
-      expect(find.text('附近设备权限未授予。可手动输入地址。'), findsOneWidget);
+      expect(find.text('附近设备权限未授予。'), findsOneWidget);
       expect(harness.connections, 0);
     },
   );
@@ -2602,10 +2640,11 @@ class _RecentStore implements RecentDeviceStore {
 class _ScriptedDiscovery implements DeviceDiscovery {
   PlatformException? error;
   Future<List<RobotEndpoint>>? pending;
-  int cancels = 0;
+  int cancels = 0, scans = 0;
 
   @override
   Future<List<RobotEndpoint>> scan() async {
+    scans++;
     final failure = error;
     if (failure != null) throw failure;
     final result = pending;
@@ -2616,5 +2655,1370 @@ class _ScriptedDiscovery implements DeviceDiscovery {
   @override
   Future<void> cancel() async {
     cancels++;
+  }
+}
+
+Future<void> _showManual(WidgetTester tester) async {
+  final address = find.byKey(const Key('robot-address'));
+  if (address.evaluate().isEmpty) {
+    await _tapControl(tester, 'advanced-settings');
+  }
+  await tester.ensureVisible(address);
+  await tester.pumpAndSettle();
+}
+
+void _automaticTests() {
+  final old = RobotEndpoint.parse('192.168.1.70');
+  final moved = RobotEndpoint.parse('192.168.1.71');
+  final other = RobotEndpoint.parse('192.168.1.72');
+  RecentDevice saved([String? serial = 'fixture-serial']) =>
+      RecentDevice(endpoint: old, nickname: 'fixture-duck', serial: serial);
+
+  void expectPassive(_Harness harness) {
+    expect(harness.arms, 0);
+    expect(harness.frames, isEmpty);
+    expect(harness.commands, isEmpty);
+    expect(harness.released, 0);
+  }
+
+  for (final language in AppLanguage.values) {
+    final english = language == AppLanguage.en;
+    testWidgets(
+      '${language.name} startup verifies saved serial and enters drive passively',
+      (tester) async {
+        final store = _RecentStore(saved());
+        final discovery = _ScriptedDiscovery();
+        final harness = _Harness(language: language)
+          ..discovery = discovery
+          ..status = _readyStatus(controlled: true)
+          ..recentStore = store
+          ..connectRobot = _provisioningHello;
+        await harness.open(tester, const Size(320, 568));
+        await tester.pump(const Duration(seconds: 1));
+        expect(harness.connectedEndpoints, [old]);
+        expect(discovery.scans, 0);
+        expect(find.byType(TouchStick), findsNWidgets(2));
+        expect(store.value?.serial, 'fixture-serial');
+        expectPassive(harness);
+        _expectLanguage(tester, english);
+      },
+    );
+
+    testWidgets(
+      '${language.name} IP changes, same name and missing serial cannot win',
+      (tester) async {
+        final store = _RecentStore(saved());
+        final discovery = _ScriptedDiscovery()
+          ..pending = Future.value([other, moved]);
+        final harness = _Harness(language: language)
+          ..discovery = discovery
+          ..recentStore = store;
+        harness.connectRobot = () async {
+          final target = harness.connectedEndpoints.last;
+          if (target == moved) return _provisioningHello();
+          return RobotHello(
+            hostname: 'fixture-duck',
+            serial: target == old ? 'another-serial' : null,
+            protocol: RobotProtocol.api40,
+            version: '40',
+            setupHotspot: false,
+          );
+        };
+        await harness.open(tester, const Size(360, 640));
+        expect(discovery.scans, 1);
+        expect(
+          harness.connectedEndpoints,
+          containsAllInOrder([old, other, moved]),
+        );
+        expect(harness.statusReads, [moved]);
+        expect(find.byKey(const Key('start-control')), findsOneWidget);
+        expect(
+          tester
+              .widgetList<TouchStick>(find.byType(TouchStick))
+              .map((s) => s.enabled),
+          [false, false],
+        );
+        final strings = AppStrings(language);
+        for (final label in [
+          strings.powerOnPrep,
+          strings.stand,
+          strings.releaseTorque,
+          strings.sit,
+          strings.shortQuack,
+        ]) {
+          final target = find.text(label);
+          final button = find.ancestor(
+            of: target,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is ButtonStyleButton,
+            ),
+          );
+          expect(
+            tester.widget<ButtonStyleButton>(button).onPressed,
+            isNull,
+            reason: label,
+          );
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target.hitTestable());
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsNothing);
+          expectPassive(harness);
+        }
+        final hold = find.byType(HoldSound);
+        expect(tester.widget<HoldSound>(hold).enabled, isFalse);
+        await tester.ensureVisible(hold);
+        await tester.pumpAndSettle();
+        await tester.longPress(hold.hitTestable());
+        await tester.pumpAndSettle();
+        expectPassive(harness);
+        await _tapControl(tester, 'start-control');
+        expect(find.byKey(const Key('start-control')), findsNothing);
+        expect(store.saves.single.endpoint, moved);
+        expect(store.value?.serial, 'fixture-serial');
+        expect(find.byType(TouchStick), findsNWidgets(2));
+        expectPassive(harness);
+        _expectLanguage(tester, english);
+      },
+    );
+
+    testWidgets(
+      '${language.name} legacy device never starts unattended connection',
+      (tester) async {
+        final discovery = _ScriptedDiscovery();
+        final harness = _Harness(language: language)
+          ..discovery = discovery
+          ..recentStore = _RecentStore(saved(null));
+        await harness.open(tester, const Size(320, 568));
+        await tester.pump(const Duration(seconds: 4));
+        expect(discovery.scans, 0);
+        expect(harness.connections, 0);
+        expect(find.textContaining('192.168.'), findsNothing);
+        expect(find.byKey(const Key('recent-device-connect')), findsOneWidget);
+        expectPassive(harness);
+        _expectLanguage(tester, english);
+      },
+    );
+  }
+
+  testWidgets(
+    'session expiry retries the same address passively without Bluetooth',
+    (tester) async {
+      final discovery = _ScriptedDiscovery()
+        ..error = PlatformException(code: 'disabled');
+      final harness = _Harness()
+        ..recentStore = _RecentStore(saved())
+        ..discovery = discovery
+        ..connectRobot = _provisioningHello;
+      await harness.open(tester, const Size(360, 640));
+      expect(harness.connections, 1);
+      var expired = true;
+      harness.readRobotStatus = () async {
+        if (expired) {
+          expired = false;
+          throw const RobotException(RobotFailure.unauthorized);
+        }
+        return _readyStatus(physicalGamepad: true);
+      };
+      await tester.pump(const Duration(milliseconds: 950));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(harness.connectedEndpoints, [old, old]);
+      expect(discovery.scans, 0);
+      expect(find.byType(TouchStick), findsNWidgets(2));
+      expectPassive(harness);
+    },
+  );
+  testWidgets('cancel automatic search ignores a delayed exact match', (
+    tester,
+  ) async {
+    final pending = Completer<List<RobotEndpoint>>();
+    final discovery = _ScriptedDiscovery()..pending = pending.future;
+    final store = _RecentStore(saved());
+    final harness = _Harness()
+      ..recentStore = store
+      ..discovery = discovery;
+    harness.connectRobot = () async =>
+        harness.connections == 1 ? _testHello : await _provisioningHello();
+    await harness.open(tester, const Size(360, 640), settle: false);
+    expect(discovery.scans, 1);
+    await _tapControl(tester, 'cancel-finding');
+    pending.complete([moved]);
+    await tester.pumpAndSettle();
+    expect(discovery.cancels, 1);
+    expect(harness.connectedEndpoints, [old]);
+    expect(store.saves, isEmpty);
+    expect(harness.statusReads, isEmpty);
+    expectPassive(harness);
+  });
+  test('placeholder identifiers never qualify for automatic use', () {
+    for (final serial in [
+      '',
+      'unknown',
+      '00000000',
+      'ff:ff:ff',
+      'N/A',
+      ' null ',
+      'undefined',
+    ]) {
+      expect(saved(serial).verifiedSerial, isNull, reason: serial);
+    }
+  });
+  testWidgets(
+    'cancel automatic verification fences late hello and rediscovery',
+    (tester) async {
+      final pending = Completer<RobotHello>();
+      final discovery = _ScriptedDiscovery();
+      final store = _RecentStore(saved());
+      final harness = _Harness()
+        ..recentStore = store
+        ..discovery = discovery
+        ..connectRobot = () => pending.future;
+      await harness.open(tester, const Size(360, 640), settle: false);
+      expect(harness.connections, 1);
+      await _tapControl(tester, 'cancel-finding');
+      pending.complete(await _provisioningHello());
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      expect(harness.statusReads, isEmpty);
+      expect(discovery.scans, 0);
+      expect(store.saves, isEmpty);
+      expect(find.byType(TouchStick), findsNothing);
+      expectPassive(harness);
+    },
+  );
+}
+
+class _FirstDiscovery extends _ProvisionableDiscovery
+    implements PassiveDeviceDiscovery {
+  int passive = 0, requested = 0, cancels = 0;
+  Future<List<BleRobotCandidate>> Function()? silent;
+  String? error;
+  @override
+  Future<List<BleRobotCandidate>> scanAutomatically() async {
+    passive++;
+    if (silent != null) return silent!();
+    throw PlatformException(code: 'permission');
+  }
+
+  @override
+  Future<List<BleRobotCandidate>> scanRobots() async {
+    requested++;
+    if (error != null) throw PlatformException(code: error!);
+    return const [];
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancels++;
+  }
+}
+
+void _firstDiscoveryTests() {
+  final endpoint = RobotEndpoint.parse('192.168.1.95');
+  final online = BleRobotCandidate(
+    id: 'online',
+    name: 'Duck',
+    endpoint: endpoint,
+  );
+  const offline = BleRobotCandidate(id: 'unconfigured', name: 'New duck');
+  const size = Size(320, 568);
+  for (final language in AppLanguage.values) {
+    final strings = AppStrings(language);
+    final english = language == AppLanguage.en;
+    testWidgets(
+      '${language.name} passive discovery of one new duck waits for selection',
+      (tester) async {
+        final discovery = _FirstDiscovery()..silent = () async => [online];
+        final store = _RecentStore();
+        final harness = _Harness(language: language)
+          ..recentStore = store
+          ..discovery = discovery;
+        await harness.open(tester, size);
+        await tester.pump(const Duration(seconds: 3));
+        expect(discovery.passive, 1);
+        expect(discovery.requested, 0);
+        expect(harness.connections, 0);
+        expect(store.saves, isEmpty);
+        expect(find.textContaining('192.168.'), findsNothing);
+        _expectLanguage(tester, english);
+        await _tapControl(tester, 'nearby-device-$endpoint');
+        expect(harness.connectedEndpoints, [endpoint]);
+        expect(find.byType(TouchStick), findsNWidgets(2));
+      },
+    );
+
+    testWidgets(
+      '${language.name} nearby connection failure offers explicit retry and cancellation',
+      (tester) async {
+        final discovery = _FirstDiscovery()..silent = () async => [online];
+        final store = _RecentStore();
+        final pending = Completer<RobotHello>();
+        final harness = _Harness(language: language)
+          ..discovery = discovery
+          ..recentStore = store;
+        harness.connectRobot = () async {
+          if (harness.connections == 1) {
+            throw const RobotException(RobotFailure.unavailable);
+          }
+          return pending.future;
+        };
+        await harness.open(tester, size);
+        await _tapControl(tester, 'nearby-device-$endpoint', settle: false);
+        await tester.pump();
+        expect(find.text(strings.connectionNextStep), findsOneWidget);
+        _expectLanguage(tester, english);
+        await _tapControl(tester, 'retry-connection', settle: false);
+        await tester.pump();
+        expect(harness.connections, 2);
+        await _press(tester, strings.cancel);
+        pending.complete(_testHello);
+        await tester.pump(const Duration(seconds: 2));
+        expect(store.saves, isEmpty);
+        expect(harness.connections, 2);
+        expect(harness.statusReads, isEmpty);
+        expect(find.byType(TouchStick), findsNothing);
+      },
+    );
+
+    testWidgets(
+      '${language.name} offline candidate requires deliberate provisioning',
+      (tester) async {
+        final discovery = _FirstDiscovery()..silent = () async => [offline];
+        final ble = _ProvisioningFixture();
+        final harness = _Harness(language: language)
+          ..discovery = discovery
+          ..bleProvisioner = ble;
+        await harness.open(tester, size);
+        expect(discovery.passive, 1);
+        expect(harness.connections, 0);
+        expect(ble.opens, isEmpty);
+        expect(find.text(strings.bleNeedsNetwork), findsOneWidget);
+        _expectLanguage(tester, english);
+        await _tapControl(tester, 'ble-device-unconfigured');
+        expect(ble.opens, ['unconfigured']);
+        expect(ble.session.pins, isEmpty);
+      },
+    );
+
+    testWidgets(
+      '${language.name} no silent permission prompt, actionable denial, Bluetooth off and empty scan',
+      (tester) async {
+        final discovery = _FirstDiscovery();
+        final harness = _Harness(language: language)..discovery = discovery;
+        await harness.open(tester, size);
+        expect(discovery.passive, 1);
+        expect(discovery.requested, 0);
+        expect(find.text(strings.bluetoothPermissionDenied), findsNothing);
+        expect(find.text(strings.searchNearby), findsOneWidget);
+        expect(find.text(strings.firstDuckHint), findsOneWidget);
+        const channel = MethodChannel('sharkduck/discovery');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final calls = <MethodCall>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final settings = find.byKey(const Key('discovery-settings'));
+        expect(settings, findsNothing);
+        for (final error in ['permission', 'disabled']) {
+          discovery.error = error;
+          await _tapControl(tester, 'search-nearby');
+          expect(
+            find.text(
+              error == 'permission'
+                  ? strings.bluetoothPermissionNextStep
+                  : strings.bluetoothNextStep,
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.text(
+              error == 'permission'
+                  ? strings.openAppSettings
+                  : strings.openBluetoothSettings,
+            ),
+            findsOneWidget,
+          );
+          await tester.ensureVisible(settings);
+          expect(settings.hitTestable(), findsOneWidget);
+          await _tapControl(tester, 'discovery-settings');
+          expect(calls.single.method, 'openSettings');
+          expect(calls.single.arguments, error == 'permission');
+          calls.clear();
+          _expectLanguage(tester, english);
+        }
+        discovery.error = null;
+        await _tapControl(tester, 'search-nearby');
+        expect(discovery.requested, 3);
+        expect(settings, findsNothing);
+        expect(find.text(strings.noNearbyNextStep), findsOneWidget);
+        expect(find.text(strings.retrySearch), findsOneWidget);
+        expect(harness.connections, 0);
+        _expectLanguage(tester, english);
+      },
+    );
+
+    testWidgets(
+      '${language.name} reduced motion keeps passive search cancellable and rejects late results',
+      (tester) async {
+        final dispatcher = tester.binding.platformDispatcher;
+        dispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(
+              disableAnimations: true,
+              reduceMotion: true,
+            );
+        addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+        final delayed = Completer<List<BleRobotCandidate>>();
+        final discovery = _FirstDiscovery()..silent = () => delayed.future;
+        final harness = _Harness(language: language)..discovery = discovery;
+        await harness.open(tester, size, settle: false);
+        expect(discovery.passive, 1);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text(strings.scanHint), findsOneWidget);
+        expect(find.text(strings.cancelSearch), findsOneWidget);
+        await _tapControl(tester, 'search-nearby');
+        delayed.complete([online]);
+        await tester.pumpAndSettle();
+        expect(discovery.cancels, 1);
+        expect(discovery.requested, 0);
+        expect(harness.connections, 0);
+        expect(find.byKey(ValueKey('nearby-device-$endpoint')), findsNothing);
+        _expectLanguage(tester, english);
+      },
+    );
+  }
+
+  testWidgets('an existing legacy entry suppresses first-install search', (
+    tester,
+  ) async {
+    final discovery = _FirstDiscovery()..silent = () async => [online];
+    final harness = _Harness()
+      ..recentStore = _RecentStore(
+        RecentDevice(endpoint: endpoint, nickname: 'Legacy'),
+      )
+      ..discovery = discovery;
+    await harness.open(tester, size);
+    expect(discovery.passive, 0);
+    expect(discovery.requested, 0);
+    expect(harness.connections, 0);
+  });
+}
+
+void _controlStatusTests() {
+  final status = find.byKey(const Key('control-status'));
+  final guidance = find.byKey(const Key('control-guidance'));
+  final start = find.byKey(const Key('start-control'));
+  final sticks = find.byType(TouchStick);
+  for (final language in AppLanguage.values) {
+    final strings = AppStrings(language);
+    void verify(
+      WidgetTester tester,
+      String title, {
+      String? hint,
+      bool enabled = false,
+    }) {
+      expect(tester.widget<Text>(status).data, title);
+      expect(tester.widget<Text>(guidance).data, hint ?? isNotEmpty);
+      expect(tester.widgetList<TouchStick>(sticks).map((s) => s.enabled), [
+        enabled,
+        enabled,
+      ]);
+      expect(find.text(strings.stopInput).hitTestable(), findsOneWidget);
+      _expectLanguage(tester, language == AppLanguage.en);
+    }
+
+    testWidgets(
+      '${language.name} control states follow feedback and an unconfirmed stop locks new input',
+      (tester) async {
+        final harness = _Harness(language: language);
+        await harness.open(tester, const Size(360, 640));
+        await harness.connect(tester);
+        verify(tester, strings.controlAvailable, enabled: true);
+        for (final (sample, title, hint) in [
+          (
+            _readyStatus(physicalGamepad: true),
+            strings.physicalPriority,
+            strings.gamepadHint,
+          ),
+          (
+            _readyStatus(controlled: true),
+            strings.otherSession,
+            strings.controlBusyHint,
+          ),
+          (
+            _readyStatus(jointStatusFresh: false),
+            strings.controlStale,
+            strings.staleHint,
+          ),
+        ]) {
+          harness.receive(sample);
+          await tester.pumpAndSettle();
+          verify(tester, title, hint: hint);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+          expect(harness.arms, 0);
+        }
+        harness.receive(_readyStatus());
+        await tester.pumpAndSettle();
+        final (left, _) = await harness.pads(tester);
+        final finger = await tester.startGesture(left);
+        await finger.moveBy(const Offset(0, -24));
+        await tester.pump();
+        await tester.pump();
+        verify(
+          tester,
+          strings.localControl,
+          hint: strings.activeControlHint,
+          enabled: true,
+        );
+        expect(harness.arms, 1);
+        final pending = Completer<ControlReply>();
+        harness.delayedRelease = pending.future;
+        await tester.tap(find.text(strings.stopInput), pointer: 84);
+        await tester.pump();
+        verify(tester, strings.confirmingStop, hint: strings.waitForStop);
+        expect(harness.released, 1);
+        pending.complete(const ControlReply(accepted: false, unknown: true));
+        await tester.pumpAndSettle();
+        verify(tester, strings.unconfirmedStop);
+        final before = harness.frames.length;
+        await finger.moveBy(const Offset(0, 38));
+        await finger.up();
+        harness.receive(_readyStatus());
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+        expect(harness.arms, 1);
+        expect(harness.frames, hasLength(before));
+        expect(harness.commands, isEmpty);
+        verify(tester, strings.unconfirmedStop);
+      },
+    );
+
+    testWidgets(
+      '${language.name} resume requires deliberate local enable before any new input',
+      (tester) async {
+        final harness = _Harness(language: language);
+        await harness.open(tester, const Size(320, 568));
+        await harness.connect(tester);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        verify(
+          tester,
+          strings.controlAvailable,
+          hint: strings.controlStartHint,
+        );
+        expect(find.text(strings.startControl), findsOneWidget);
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.widgetWithText(FilledButton, strings.stand),
+              )
+              .onPressed,
+          isNull,
+        );
+        final (left, _) = await harness.pads(tester);
+        final finger = await tester.startGesture(left);
+        await finger.moveBy(const Offset(0, 24));
+        await finger.up();
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyW);
+        await tester.pump();
+        await tester.tap(find.text(strings.stopInput), pointer: 83);
+        await tester.pumpAndSettle();
+        expect(start, findsOneWidget);
+        await _tapControl(tester, 'start-control');
+        expect(start, findsNothing);
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyW);
+
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyW);
+        await tester.pump(const Duration(milliseconds: 180));
+        expect(harness.arms, 0);
+        expect(harness.commands, isEmpty);
+        expect(harness.frames, isEmpty);
+        expect(harness.released, 0);
+        verify(tester, strings.controlAvailable, enabled: true);
+        final (center, _) = await harness.pads(tester);
+        final fresh = await tester.startGesture(center);
+        await fresh.moveBy(const Offset(0, -24));
+        await tester.pump();
+        expect(harness.arms, 1);
+        expect(harness.frames, isNotEmpty);
+        await fresh.up();
+        await tester.pumpAndSettle();
+        expect(harness.released, 1);
+      },
+    );
+  }
+}
+
+void _fullscreenTests() {
+  final enter = find.byKey(const Key('enter-fullscreen'));
+  final leave = find.byKey(const Key('exit-fullscreen'));
+  final stop = find.byKey(const Key('fullscreen-stop'));
+  final image = find.byKey(const Key('simulated-video'));
+  final sticks = find.byType(TouchStick);
+  Future<_Harness> prepare(
+    WidgetTester tester,
+    AppLanguage language, {
+    Size size = const Size(640, 320),
+    bool readOnly = false,
+  }) async {
+    final harness = _Harness(language: language);
+    if (readOnly) {
+      harness.connectRobot = _provisioningHello;
+      harness.capabilities = const RobotCapabilities();
+    }
+    final strings = AppStrings(language);
+    await harness.open(tester, size);
+    await harness.connect(tester);
+    expect(enter, findsNothing);
+    await _press(tester, strings.openVideo);
+    expect(enter, findsNothing);
+    await _press(tester, strings.retryVideo);
+    expect(enter, findsOneWidget);
+    expect(leave, findsNothing);
+    expect(image, findsOneWidget);
+    return harness;
+  }
+
+  Future<void> expand(WidgetTester tester) async {
+    await _tapControl(tester, 'enter-fullscreen');
+    expect(leave.hitTestable(), findsOneWidget);
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(image, findsOneWidget);
+    expect(sticks, findsNWidgets(2));
+    for (final context in sticks.evaluate()) {
+      expect(
+        Theme.of(context).colorScheme.surfaceContainer.a,
+        inExclusiveRange(0, 1),
+      );
+    }
+  }
+
+  for (final language in AppLanguage.values) {
+    final strings = AppStrings(language);
+    testWidgets(
+      '${language.name} fullscreen respects insets, restores chrome and shares the live stream',
+      (tester) async {
+        final calls = <MethodCall>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          calls.add(call);
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        Iterable<Object?> args(String method) => calls
+            .where((c) => c.method == 'SystemChrome.$method')
+            .map((c) => c.arguments);
+        void restored() {
+          expect(args('setPreferredOrientations').last, isEmpty);
+          expect(
+            args('setEnabledSystemUIMode').last,
+            'SystemUiMode.edgeToEdge',
+          );
+        }
+
+        final harness = await prepare(
+          tester,
+          language,
+          size: const Size(360, 640),
+        );
+        await expand(tester);
+        expect(
+          args('setPreferredOrientations').last,
+          unorderedEquals([
+            'DeviceOrientation.landscapeLeft',
+            'DeviceOrientation.landscapeRight',
+          ]),
+        );
+        expect(
+          args('setEnabledSystemUIMode').last,
+          'SystemUiMode.immersiveSticky',
+        );
+        tester.view.physicalSize = const Size(568, 320);
+        const insets = FakeViewPadding(
+          left: 28,
+          right: 16,
+          top: 12,
+          bottom: 18,
+        );
+        tester.view.viewPadding = insets;
+        tester.view.padding = insets;
+        addTearDown(tester.view.resetViewPadding);
+        addTearDown(tester.view.resetPadding);
+        await tester.pumpAndSettle();
+        const safe = Rect.fromLTRB(28, 12, 552, 302);
+        for (final target in [
+          leave,
+          stop,
+          sticks.first,
+          sticks.last,
+          find.byKey(const Key('fullscreen-walk')),
+          find.byKey(const Key('fullscreen-head')),
+        ]) {
+          final rect = tester.getRect(target);
+          expect(safe.contains(rect.topLeft), isTrue, reason: '$target $rect');
+          expect(
+            safe.contains(rect.bottomRight - const Offset(.1, .1)),
+            isTrue,
+            reason: '$target $rect',
+          );
+        }
+        _expectLanguage(tester, language == AppLanguage.en);
+        expect(tester.getRect(image).contains(safe.center), isTrue);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(enter, findsOneWidget);
+        expect(leave, findsNothing);
+        restored();
+        await expand(tester);
+        await _tapControl(tester, 'exit-fullscreen');
+        restored();
+        expect(image, findsOneWidget);
+        expect(harness.video.starts, 2);
+        expect(harness.connections, 1);
+        expect(harness.arms, 0);
+      },
+    );
+
+    testWidgets(
+      '${language.name} fullscreen dual touch, head mode, stop and video loss fence held input',
+      (tester) async {
+        final harness = await prepare(tester, language);
+        await expand(tester);
+        final (left, right) = await harness.pads(tester);
+        final a = await tester.startGesture(left, pointer: 101);
+        await a.moveBy(const Offset(0, -28));
+        await tester.pump();
+        final b = await tester.startGesture(right, pointer: 102);
+        await b.moveBy(const Offset(25, 0));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(harness.frames.last.ly, lessThan(0));
+        expect(harness.frames.last.rx, greaterThan(0));
+        expect(harness.frames.last.mode, 'drive');
+        await tester.tap(stop, pointer: 103);
+        await tester.pumpAndSettle();
+        final count = harness.frames.length;
+        expect(harness.released, 1);
+        await a.moveBy(const Offset(0, 36));
+        await b.moveBy(const Offset(-30, 0));
+        await a.up();
+        await b.up();
+        await tester.pump(const Duration(milliseconds: 130));
+        expect(harness.frames, hasLength(count));
+        await _tapControl(tester, 'fullscreen-head');
+        final (head, _) = await harness.pads(tester);
+        final held = await tester.startGesture(head);
+        await held.moveBy(const Offset(0, 24));
+        await tester.pump();
+        expect(harness.frames.last.mode, 'head');
+        harness.video.dropStream();
+        await tester.pumpAndSettle();
+        expect(harness.released, 2);
+        expect(stop.hitTestable(), findsOneWidget);
+        expect(sticks, findsNothing);
+        final before = harness.frames.length;
+        await held.moveBy(const Offset(18, 0));
+        await held.up();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+        await tester.pump(const Duration(milliseconds: 130));
+        expect(harness.frames, hasLength(before));
+        await _press(tester, strings.retryVideo);
+        expect(image, findsOneWidget);
+        expect(harness.frames, hasLength(before));
+        await _tapControl(tester, 'exit-fullscreen');
+      },
+    );
+
+    testWidgets(
+      '${language.name} fullscreen read-only mode cannot request input',
+      (tester) async {
+        final harness = await prepare(tester, language, readOnly: true);
+        await expand(tester);
+        expect(find.byKey(const Key('start-control')), findsNothing);
+        expect(tester.widgetList<TouchStick>(sticks).map((s) => s.enabled), [
+          false,
+          false,
+        ]);
+        final (left, _) = await harness.pads(tester);
+        await tester.dragFrom(left, const Offset(0, -28));
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+        await tester.tap(stop);
+        await tester.pumpAndSettle();
+        expect(harness.arms, 0);
+        expect(harness.frames, isEmpty);
+        expect(harness.commands, isEmpty);
+        await _tapControl(tester, 'exit-fullscreen');
+      },
+    );
+  }
+
+  for (final reason in [
+    'focus',
+    'video-turn',
+    'rotation',
+    'exit',
+    'inactive',
+    'system-back',
+    'walk-head',
+  ]) {
+    testWidgets('fullscreen $reason clears input and ignores old pointers', (
+      tester,
+    ) async {
+      final harness = await prepare(tester, AppLanguage.en);
+      await expand(tester);
+      final (left, _) = await harness.pads(tester);
+      final finger = await tester.startGesture(left, pointer: 51);
+      await finger.moveBy(const Offset(0, -28));
+      await tester.pump();
+      expect(harness.frames, isNotEmpty);
+      final count = harness.frames.length;
+      switch (reason) {
+        case 'video-turn':
+          harness.video.rotate();
+        case 'focus':
+          tester.binding.handleViewFocusChanged(
+            ui.ViewFocusEvent(
+              viewId: tester.view.viewId,
+              state: ui.ViewFocusState.unfocused,
+              direction: ui.ViewFocusDirection.forward,
+            ),
+          );
+        case 'rotation':
+          tester.view.physicalSize = const Size(740, 360);
+        case 'exit':
+          await tester.tap(leave, pointer: 52);
+        case 'inactive':
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+        case 'system-back':
+          await tester.binding.handlePopRoute();
+        case 'walk-head':
+          await tester.tap(
+            find.byKey(const Key('fullscreen-head')),
+            pointer: 52,
+          );
+      }
+      await tester.pumpAndSettle();
+      expect(harness.released, 1);
+      if (reason == 'inactive') {
+        expect(image, findsOneWidget);
+        expect(harness.connections, 1);
+        expect(stop.hitTestable(), findsOneWidget);
+        expect(tester.widgetList<TouchStick>(sticks).map((s) => s.enabled), [
+          false,
+          false,
+        ]);
+        expect(find.byKey(const Key('start-control')), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+        expect(harness.arms, 1);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('start-control')), findsOneWidget);
+        expect(tester.widgetList<TouchStick>(sticks).map((s) => s.enabled), [
+          false,
+          false,
+        ]);
+        expect(image, findsOneWidget);
+        expect(harness.connections, 1);
+        expect(harness.video.starts, 2);
+      }
+      await finger.moveBy(const Offset(0, 58));
+      await finger.up();
+      await tester.pump(const Duration(milliseconds: 130));
+      expect(harness.frames, hasLength(count));
+      if (reason == 'focus') {
+        expect(find.byKey(const Key('start-control')), findsNothing);
+        expect(tester.widgetList<TouchStick>(sticks).map((s) => s.enabled), [
+          false,
+          false,
+        ]);
+        tester.binding.handleViewFocusChanged(
+          ui.ViewFocusEvent(
+            viewId: tester.view.viewId,
+            state: ui.ViewFocusState.focused,
+            direction: ui.ViewFocusDirection.forward,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(harness.frames, hasLength(count));
+      }
+      if (reason == 'focus') {
+        expect(find.byKey(const Key('start-control')), findsOneWidget);
+      }
+      if (reason != 'exit' && reason != 'system-back') {
+        expect(stop.hitTestable(), findsOneWidget);
+        await _tapControl(tester, 'exit-fullscreen');
+      } else {
+        expect(leave, findsNothing);
+      }
+    });
+  }
+  testWidgets(
+    'fullscreen entry clears drive gesture and respects resumed lock',
+    (tester) async {
+      final harness = await prepare(
+        tester,
+        AppLanguage.en,
+        size: const Size(1024, 768),
+      );
+      final (left, _) = await harness.pads(tester);
+      final finger = await tester.startGesture(left, pointer: 71);
+      await finger.moveBy(const Offset(0, -26));
+      await tester.pump();
+      expect(harness.frames, isNotEmpty);
+      final count = harness.frames.length;
+      await tester.tap(enter.hitTestable(), pointer: 72);
+      await tester.pumpAndSettle();
+      expect(stop, findsOneWidget);
+      expect(harness.released, 1);
+      await finger.moveBy(const Offset(0, 52));
+      await finger.up();
+      await tester.pump(const Duration(milliseconds: 130));
+      expect(harness.frames, hasLength(count));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(image, findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      expect(leave, findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await _press(tester, AppStrings.en.openVideo);
+      await expand(tester);
+      expect(tester.widgetList<TouchStick>(sticks).map((s) => s.enabled), [
+        false,
+        false,
+      ]);
+      expect(harness.arms, 1);
+      await _tapControl(tester, 'start-control');
+      expect(tester.widgetList<TouchStick>(sticks).map((s) => s.enabled), [
+        true,
+        true,
+      ]);
+      expect(harness.arms, 1);
+      expect(harness.frames, hasLength(count));
+      await _tapControl(tester, 'exit-fullscreen');
+    },
+  );
+}
+
+void _driveMetersTests() {
+  String read(WidgetTester tester, String suffix) =>
+      tester.widget<Text>(find.byKey(Key('meter-$suffix'))).data!;
+  for (final language in AppLanguage.values) {
+    final strings = AppStrings(language);
+    final en = language == AppLanguage.en;
+    testWidgets(
+      '${language.name} live drive meters follow HTTP values and video without changing control',
+      (tester) async {
+        final harness = _Harness(language: language);
+        await harness.open(tester, const Size(320, 568));
+        await harness.connect(tester);
+        expect(read(tester, 'video'), strings.meterVideoOff);
+        expect(read(tester, 'voltage'), '7.2 V');
+        expect(
+          read(tester, 'latency'),
+          matches(
+            RegExp(
+              en
+                  ? r'^Status (<1|[1-9][0-9]*) ms$'
+                  : r'^状态 (<1|[1-9][0-9]*) ms$',
+            ),
+          ),
+        );
+        await _press(tester, strings.openVideo);
+        expect(read(tester, 'video'), strings.meterVideoLost);
+        await _press(tester, strings.retryVideo);
+        expect(read(tester, 'video'), strings.meterVideoLive);
+        await _tapControl(tester, 'enter-fullscreen');
+        tester.view.physicalSize = const Size(568, 320);
+        await tester.pumpAndSettle();
+        expect(read(tester, 'video'), strings.meterVideoLive);
+        expect(
+          find.byKey(const Key('fullscreen-stop')).hitTestable(),
+          findsOneWidget,
+        );
+        final (left, _) = await harness.pads(tester);
+        final finger = await tester.startGesture(left);
+        await finger.moveBy(const Offset(0, -25));
+        await tester.pump();
+        expect(harness.frames, isNotEmpty);
+        for (final value in <double?>[
+          null,
+          -1,
+          0,
+          100,
+          double.nan,
+          double.infinity,
+        ]) {
+          harness.receive(_readyStatus(volts: value));
+          await tester.pump(const Duration(milliseconds: 110));
+          expect(read(tester, 'voltage'), '—');
+          expect(harness.frames.last.ly, lessThan(0));
+          expect(harness.released, 0);
+        }
+        harness.receive(_readyStatus(volts: 8.16));
+        await tester.pump();
+        expect(read(tester, 'voltage'), '8.2 V');
+        expect(harness.arms, 1);
+        await finger.up();
+        await tester.pump();
+        harness.receive(_readyStatus(jointStatusFresh: false));
+        await tester.pump();
+        expect(read(tester, 'voltage'), '—');
+        harness.receive(_readyStatus(online: false));
+        await tester.pump();
+        expect(read(tester, 'voltage'), '—');
+        expect(read(tester, 'latency'), en ? 'Status —' : '状态 —');
+        _expectLanguage(tester, en);
+        await _tapControl(tester, 'exit-fullscreen');
+      },
+    );
+
+    testWidgets(
+      '${language.name} API 40 meters never present a cached read as actual health latency',
+      (tester) async {
+        final harness = _Harness(language: language)
+          ..connectRobot = _provisioningHello
+          ..capabilities = const RobotCapabilities();
+        await harness.open(tester, const Size(360, 640));
+        await harness.connect(tester);
+        final label = en ? 'Health' : '健康';
+        expect(read(tester, 'latency'), '$label —');
+        expect(read(tester, 'voltage'), '—');
+        for (final (latency, age, expected) in [
+          (const Duration(microseconds: 300), Duration.zero, '<1 ms'),
+          (const Duration(milliseconds: 37), Duration.zero, '37 ms'),
+          (const Duration(milliseconds: 70), const Duration(seconds: 5), '—'),
+          (const Duration(milliseconds: 1), const Duration(seconds: -1), '—'),
+          (const Duration(milliseconds: -1), Duration.zero, '—'),
+        ]) {
+          harness.receive(
+            RobotStatus(
+              online: true,
+              healthLatency: latency,
+              healthAge: age,
+              batteryVolts: 12.24,
+            ),
+          );
+          await tester.pump();
+          expect(read(tester, 'latency'), '$label $expected');
+          expect(read(tester, 'voltage'), expected == '—' ? '—' : '12.2 V');
+        }
+        harness.video.holdConnecting = true;
+        await _press(tester, strings.openVideo, settle: false);
+        await tester.pump();
+        expect(read(tester, 'video'), strings.meterVideoWaiting);
+        _expectLanguage(tester, en);
+        expect(harness.arms, 0);
+        expect(harness.commands, isEmpty);
+      },
+    );
+  }
+}
+
+void _captureTests() {
+  const channel = MethodChannel('sharkduck/capture');
+  final photo = find.byKey(const Key('capture-photo'));
+  final movie = find.byKey(const Key('record-video'));
+  final elapsed = find.byKey(const Key('record-time'));
+  final notice = find.byKey(const Key('capture-feedback'));
+  final stop = find.byKey(const Key('fullscreen-stop'));
+  final sticks = find.byType(TouchStick);
+  late List<MethodCall> calls;
+  String? failure;
+  Completer<void>? delayed;
+  String token(MethodCall call) => (call.arguments as Map)['token'] as String;
+  Future<_Harness> prepare(
+    WidgetTester tester,
+    AppLanguage language, {
+    bool wide = false,
+  }) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    calls = [];
+    delayed = null;
+    failure = null;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (failure != null) {
+        throw PlatformException(
+          code: failure!,
+          message: 'raw private platform text',
+        );
+      }
+      if (delayed != null) await delayed!.future;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final harness = _Harness(language: language);
+    final strings = AppStrings(language);
+    await harness.open(tester, const Size(360, 640));
+    await harness.connect(tester);
+    expect(photo, findsNothing);
+    expect(movie, findsNothing);
+    await _press(tester, strings.openVideo);
+    expect(photo, findsNothing);
+    expect(movie, findsNothing);
+    await _press(tester, strings.retryVideo);
+    expect(photo, findsOneWidget);
+    expect(movie, findsOneWidget);
+    if (wide) {
+      await _tapControl(tester, 'enter-fullscreen');
+      tester.view.physicalSize = const Size(640, 320);
+      await tester.pumpAndSettle();
+    }
+    return harness;
+  }
+
+  Future<void> callback(WidgetTester tester, String method, String id) async {
+    final encoded = const StandardMethodCodec().encodeMethodCall(
+      MethodCall(method, {'token': id, 'code': 'space'}),
+    );
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      encoded,
+      (_) {},
+    );
+    await tester.pump();
+  }
+
+  for (final language in AppLanguage.values) {
+    final s = AppStrings(language);
+    testWidgets(
+      '${language.name} capture uses the live remote track, rotation and exact recording token',
+      (tester) async {
+        final harness = await prepare(tester, language);
+        harness.video.rotate();
+        await tester.pumpAndSettle();
+        await _tapControl(tester, 'capture-photo');
+        expect(calls.single.method, 'photo');
+        final data = calls.single.arguments as Map;
+        expect(data['trackId'], 'fixture-track');
+        expect(data['peerId'], 'fixture-peer');
+        expect(data['turns'], 1);
+        expect(find.text(s.photoSaved), findsOneWidget);
+        await _tapControl(tester, 'record-video');
+        expect(calls.last.method, 'start');
+        expect(token(calls.last), isNot(token(calls.first)));
+        expect(tester.widget<IconButton>(photo).onPressed, isNull);
+        expect(
+          tester.widget<Text>(elapsed).data,
+          matches(RegExp(r'^\d+:\d\d$')),
+        );
+        await _tapControl(tester, 'record-video');
+        expect(calls.map((c) => c.method), ['photo', 'start', 'stop']);
+        expect(token(calls[2]), token(calls[1]));
+        expect(find.text(s.videoSaved), findsOneWidget);
+        expect(elapsed, findsNothing);
+        expect(harness.arms, 0);
+        expect(harness.commands, isEmpty);
+        _expectLanguage(tester, language == AppLanguage.en);
+      },
+    );
+
+    testWidgets(
+      '${language.name} capture errors and obsolete callbacks cannot complete a new recording',
+      (tester) async {
+        await prepare(tester, language, wide: true);
+        for (final (code, message) in [
+          ('space', s.captureSpace),
+          ('permission', s.capturePermission),
+          ('failed', s.captureFailed),
+        ]) {
+          failure = code;
+          await _tapControl(tester, 'capture-photo');
+          expect(tester.widget<Text>(notice).data, message);
+          expect(find.textContaining('private platform'), findsNothing);
+          expect(stop.hitTestable(), findsOneWidget);
+        }
+        failure = null;
+        await _tapControl(tester, 'record-video');
+        final id = token(calls.last);
+        await callback(tester, 'failed', token(calls.first));
+        expect(elapsed, findsOneWidget);
+        await callback(tester, 'failed', id);
+        expect(elapsed, findsNothing);
+        expect(find.text(s.captureSpace), findsOneWidget);
+        await _tapControl(tester, 'record-video');
+        failure = 'space';
+        await _tapControl(tester, 'record-video');
+        expect(find.text(s.videoSaved), findsNothing);
+        expect(find.text(s.captureSpace), findsOneWidget);
+        await _tapControl(tester, 'exit-fullscreen');
+      },
+    );
+
+    testWidgets(
+      '${language.name} recording remains stoppable at 180 logical pixels',
+      (tester) async {
+        await prepare(tester, language, wide: true);
+        await _tapControl(tester, 'record-video');
+        tester.view.physicalSize = const Size(568, 180);
+        await tester.pumpAndSettle();
+        expect(stop.hitTestable(), findsOneWidget);
+        expect(movie.hitTestable(), findsOneWidget);
+        expect(elapsed, findsOneWidget);
+        await _tapControl(tester, 'record-video');
+        expect(calls.last.method, 'stop');
+        expect(find.text(s.videoSaved), findsOneWidget);
+        await _tapControl(tester, 'exit-fullscreen');
+      },
+    );
+
+    testWidgets(
+      '${language.name} capture feedback preserves joystick geometry and active movement',
+      (tester) async {
+        final harness = await prepare(tester, language, wide: true);
+        tester.view.physicalSize = const Size(568, 224);
+        await tester.pumpAndSettle();
+        final before = [
+          tester.getRect(sticks.first),
+          tester.getRect(sticks.last),
+        ];
+        final (left, _) = await harness.pads(tester);
+        final held = await tester.startGesture(left, pointer: 911);
+        await held.moveBy(const Offset(0, -21));
+        await tester.pump();
+        expect(harness.frames, isNotEmpty);
+        for (final target in [photo, movie, movie]) {
+          await tester.tap(target.hitTestable(), pointer: 912);
+          await tester.pumpAndSettle();
+          expect([
+            tester.getRect(sticks.first),
+            tester.getRect(sticks.last),
+          ], before);
+          expect(harness.arms, 1);
+          expect(harness.released, 0);
+          expect(stop.hitTestable(), findsOneWidget);
+        }
+        expect(calls.map((c) => c.method), ['photo', 'start', 'stop']);
+        await held.up();
+        await tester.pumpAndSettle();
+        expect(harness.released, 1);
+        await _tapControl(tester, 'exit-fullscreen');
+      },
+    );
+  }
+  testWidgets(
+    'capture exit rotation holds live session locked until a new explicit start',
+    (tester) async {
+      final harness = await prepare(tester, AppLanguage.en, wide: true);
+      await _tapControl(tester, 'exit-fullscreen');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(harness.video.phase, VideoPhase.live);
+      expect(tester.widgetList<TouchStick>(sticks).map((s) => s.enabled), [
+        false,
+        false,
+      ]);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(harness.connections, 1);
+      expect(harness.arms, 0);
+      expect(find.byKey(const Key('start-control')), findsOneWidget);
+      expect(harness.frames, isEmpty);
+      await tester.pump(const Duration(seconds: 3));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      expect(harness.video.phase, VideoPhase.idle);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(harness.connections, 2);
+      expect(harness.arms, 0);
+    },
+  );
+  for (final interruption in ['focus', 'video', 'background']) {
+    testWidgets(
+      'capture $interruption stops one job and does not revive on late result',
+      (tester) async {
+        final harness = await prepare(tester, AppLanguage.en, wide: true);
+        await _tapControl(tester, 'record-video');
+        delayed = Completer<void>();
+        final current = token(calls.last);
+        switch (interruption) {
+          case 'focus':
+            tester.binding.handleViewFocusChanged(
+              ui.ViewFocusEvent(
+                viewId: tester.view.viewId,
+                state: ui.ViewFocusState.unfocused,
+                direction: ui.ViewFocusDirection.forward,
+              ),
+            );
+          case 'video':
+            harness.video.dropStream();
+          case 'background':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.hidden,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.paused,
+            );
+        }
+        await tester.pump();
+        expect(calls.map((c) => c.method), ['start', 'stop']);
+        expect(token(calls.last), current);
+        expect(elapsed, findsNothing);
+        if (interruption == 'background') {
+          await callback(tester, 'saved', current);
+          await tester.pump(const Duration(seconds: 7));
+          final handshake = Completer<RobotHello>();
+          harness.connectRobot = () => handshake.future;
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.hidden,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          delayed!.completeError(PlatformException(code: 'failed'));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 7));
+          expect(find.text(AppStrings.en.videoSaved), findsOneWidget);
+          handshake.complete(_testHello);
+          await tester.pumpAndSettle();
+          expect(find.text(AppStrings.en.videoSaved), findsOneWidget);
+          expect(find.text(AppStrings.en.captureFailed), findsNothing);
+        } else {
+          delayed!.complete();
+          await tester.pumpAndSettle();
+          expect(stop.hitTestable(), findsOneWidget);
+          await _tapControl(tester, 'exit-fullscreen');
+        }
+        expect(elapsed, findsNothing);
+        expect(harness.arms, 0);
+      },
+    );
   }
 }
