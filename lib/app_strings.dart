@@ -36,7 +36,29 @@ class AppStrings {
   String get connected => _text('已连接', 'Connected');
   String get connecting => _text('正在连接', 'Connecting');
   String get robotOnline => _text('机器人在线', 'Robot online');
-  String get zeroConnected => _text('Zero 已连接', 'Zero connected');
+  String get zeroConnected => _text('等待鸭鸭上线', 'Waiting for your duck');
+  String get duckHotspot => _text('连接鸭鸭热点', 'Connect via duck hotspot');
+  String get duckHotspotHint => _text(
+    '先在手机 Wi-Fi 设置中加入鸭鸭发出的热点。',
+    'First join your duck’s hotspot in your phone’s Wi-Fi settings.',
+  );
+  String get hotspotRetry => _text(
+    '请确认手机仍连接着你的鸭鸭热点，再试一次。',
+    'Check that your phone is still on your duck’s hotspot, then retry.',
+  );
+  String get changeNetwork => _text('换网络', 'Change network');
+  String get changeNetworkHint => _text(
+    '确认鸭鸭停稳后，点「断开」。\n\n使用鸭鸭热点时，先让手机加入，再点「连接鸭鸭热点」。\n\n改用家中 Wi-Fi 或手机热点时，先开启网络，再用蓝牙搜索鸭鸭，点「更换 Wi-Fi 或热点」。',
+    'Once your duck is stationary, tap Disconnect.\n\nFor a duck hotspot, join it on your phone, then tap Connect via duck hotspot.\n\nFor home Wi-Fi or a phone hotspot, turn it on, search for your duck over Bluetooth and choose Change Wi-Fi or hotspot.',
+  );
+  String get understood => _text('知道了', 'Got it');
+  String get reloadRecent => _text('重新读取最近设备', 'Reload recent device');
+  String get allowNearby => _text('请允许查找附近设备。', 'Allow nearby device access.');
+  static bool technicalName(String value) => RegExp(
+    r'\d+\.\d+\.\d+\.\d+|::|\b(?:Zero|API\s*40|V340)\b|:\d{2,5}',
+    caseSensitive: false,
+  ).hasMatch(value);
+
   String get reconnecting => _text('正在重新连接', 'Reconnecting');
   String get connectionPaused => _text('连接已暂停', 'Connection paused');
   String get connectionFailed => _text('连接失败', 'Connection failed');
@@ -60,8 +82,8 @@ class AppStrings {
   String get bleFactoryPin => _text('填入出厂 PIN', 'Use the factory PIN');
   String get bleAuthenticate => _text('验证 PIN', 'Verify PIN');
   String get bleUnencrypted => _text(
-    '无法确认当前蓝牙链路已加密。PIN 和 Wi-Fi 密码可能以明文传输。系统自动配对也无法核实设备身份。可以使用有线连接或输入已知 IP。',
-    'Bluetooth encryption is unverified. The PIN and Wi-Fi password may be sent in clear text. Automatic pairing cannot verify the duck’s identity. You can use a wired connection or enter a known IP.',
+    '无法确认当前蓝牙链路已加密。PIN 和 Wi-Fi 密码可能以明文传输。系统自动配对也无法核实设备身份。也可使用有线连接或在高级设置中手动连接。',
+    'Bluetooth encryption is unverified. The PIN and Wi-Fi password may be sent in clear text. Automatic pairing cannot verify the duck’s identity. You can use a cable or connect manually in advanced settings.',
   );
   String get bleConsent => _text('我了解并继续', 'I understand and want to continue');
   String get bleChooseWifi => _text('为鸭鸭选择 Wi-Fi', 'Choose Wi-Fi for the duck');
@@ -70,11 +92,10 @@ class AppStrings {
     '附近没有 Wi-Fi 结果，可手输名称。',
     'No Wi-Fi networks found. You can enter a name manually.',
   );
-  String get bleWifiSsid => _text('Wi-Fi 名称（SSID）', 'Wi-Fi name (SSID)');
-  String get bleWifiPassword => _text(
-    'Wi-Fi 密码（开放网络留空）',
-    'Wi-Fi password (leave blank for an open network)',
-  );
+  String get bleWifiSsid => _text('Wi-Fi 名称', 'Wi-Fi name');
+  String get bleWifiPassword => _text('Wi-Fi 密码', 'Wi-Fi password');
+  String get bleOpenNetwork =>
+      _text('开放网络可留空', 'Leave blank for an open network.');
   String get bleWifiJoin => _text('让鸭鸭加入 Wi-Fi', 'Join Wi-Fi on the duck');
   String get bleCheckWifi => _text('核对 Wi-Fi 状态', 'Check Wi-Fi status');
   String get bleConnectCurrent => _text('连接这只鸭鸭', 'Connect to this duck');
@@ -111,10 +132,8 @@ class AppStrings {
   String get bleBluetoothTimeout =>
       _text('蓝牙或配网响应超时。', 'Bluetooth or Wi-Fi setup timed out.');
   String get bleBluetoothLost => _text('蓝牙已断开。', 'Bluetooth disconnected.');
-  String get bleUnsupported => _text(
-    '该设备不支持此 API 40 蓝牙配网。',
-    'This device does not support API 40 Bluetooth setup.',
-  );
+  String get bleUnsupported =>
+      _text('该设备不支持蓝牙配网。', 'This device does not support Bluetooth setup.');
   String get blePinRejected =>
       _text('PIN 有误。请核对后再试。', 'Incorrect PIN. Verify it and try again.');
   String get bleWifiBadKey => _text(
@@ -123,10 +142,17 @@ class AppStrings {
   );
   String get bleWifiNotFound =>
       _text('鸭鸭找不到这个 Wi-Fi。', 'The duck could not find this Wi-Fi network.');
-  String get bleNoAddress =>
-      _text('尚未取得可用的局域网 IP。', 'A usable LAN address is still unavailable.');
+  String get bleNoAddress => _text(
+    '鸭鸭还没连上局域网，请稍后再核对。',
+    'Your duck is still offline. Check again shortly.',
+  );
   String get bleSetupFailed => _text('蓝牙配网失败。', 'Bluetooth setup failed.');
   String get bleUnsupportedChoice => _text('不支持此网络', 'Unsupported network');
+  String get changeDuckWifi => _text('更换 Wi-Fi 或热点', 'Change Wi-Fi or hotspot');
+  String get hotspotHelp => _text(
+    '在户外，先开启手机的 2.4 GHz 个人热点，再选择或输入热点名称和密码。连接后保持热点开启。如果设备间无法通信，请改用另一台手机共享热点，让两端都加入。',
+    'Outdoors, turn on your phone’s 2.4 GHz hotspot first. Choose or enter its name and password, then keep it on. If devices cannot communicate, join both to another phone’s hotspot.',
+  );
   String get firstDuckHint => _text(
     '打开鸭鸭的电源。允许查找附近设备后，选择你的鸭鸭。',
     'Turn on your duck. Allow nearby device access, then choose your duck.',
@@ -240,8 +266,8 @@ class AppStrings {
       _text('实体手柄已接管', 'Physical gamepad has control');
   String get otherSession => _text('另一会话正在控制', 'Another session has control');
   String get stockReadOnly => _text(
-    '未找到控制适配入口。安装设备对应的 Zero 适配后可操控。',
-    'Control adapter not found. Install the Zero adapter for this device to enable control.',
+    '当前仅可查看视频和遥测，操控需要鸭鸭端支持。',
+    'Video and telemetry are available. Control requires support on your duck.',
   );
   String get api40ReadOnlyBadge => _text('API 40 · 只读', 'API 40 · view only');
   String get api40ReadOnly => _text(

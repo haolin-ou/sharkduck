@@ -17,6 +17,7 @@ import 'package:sharkduck/robot_video.dart';
 import 'package:sharkduck/touch_controls.dart';
 
 void main() {
+  _hotspotTests();
   _automaticTests();
   _driveMetersTests();
   _controlStatusTests();
@@ -96,10 +97,7 @@ void main() {
         await harness.open(tester, const Size(640, 320));
         await harness.connect(tester);
         final statusLabel = english ? 'Robot online' : '机器人在线';
-        expect(
-          find.text(english ? 'API 40 · view only' : 'API 40 · 只读'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('API 40'), findsNothing);
         expect(find.text(AppStrings(language).controlReadOnly), findsOneWidget);
         final reason = find.text(
           english
@@ -1267,7 +1265,7 @@ void _testLocales() {
         );
         await tester.pump();
         await _tapControl(tester, 'manual-connect');
-        expect(find.text(label('Zero 已连接', 'Zero connected')), findsOneWidget);
+        expect(find.text(AppStrings(language).zeroConnected), findsOneWidget);
         expect(store.value, same(previous));
         expect(store.saves, isEmpty);
 
@@ -1889,6 +1887,13 @@ void _testBluetoothProvisioning() {
       ble.session.joinFailure = null;
       await tester.enterText(password, 'Fixture-only-8742');
       await tester.pumpAndSettle();
+      // The timeout guidance can push Join beyond the ListView's build cache.
+      await tester.dragUntilVisible(
+        find.byKey(const Key('ble-wifi-join')),
+        find.byType(ListView),
+        const Offset(0, -100),
+        maxIteration: 10,
+      );
       await _tapControl(tester, 'ble-wifi-join');
       expect(ble.session.joins, [
         ('Fixture private', 'Fixture-only-7130'),
@@ -2148,7 +2153,12 @@ class _ProvisioningSessionFixture implements BleProvisioningSession {
   }
 
   @override
-  Future<BleWifiStatus> wifiStatus() async => status;
+  Future<BleWifiStatus> wifiStatus() async {
+    wifiReads++;
+    return status;
+  }
+
+  int wifiReads = 0;
 
   @override
   Future<List<BleWifiNetwork>> scanNetworks() async {
@@ -2614,12 +2624,14 @@ class _RecentStore implements RecentDeviceStore {
   RecentDevice? value;
   final saves = <RecentDevice>[];
   int loads = 0, clears = 0;
+  Future<RecentDevice?>? pendingLoad;
   bool failLoad = false, failSave = false;
 
   @override
   Future<RecentDevice?> load() async {
     loads++;
     if (failLoad) throw StateError('load failed');
+    if (pendingLoad case final load?) return load;
     return value;
   }
 
@@ -2681,8 +2693,174 @@ void _automaticTests() {
     expect(harness.released, 0);
   }
 
+  final duckHotspot = RobotEndpoint.parse('10.42.0.1');
+  void expectSimplePage() {
+    expect(find.byKey(const Key('robot-address')), findsNothing);
+    expect(
+      find.textContaining(RegExp(r'10\.42\.0\.1|192\.168\.|V340|Zero|:8088')),
+      findsNothing,
+    );
+  }
+
+  for (final phase in ['failed', 'pending', 'unverified']) {
+    testWidgets(
+      'duck hotspot $phase requires selection after changing networks',
+      (tester) async {
+        final store = _RecentStore();
+        final pending = Completer<RobotHello>();
+        final harness = _Harness()
+          ..recentStore = store
+          ..connectRobot = () async => switch (phase) {
+            'failed' => throw const RobotException(RobotFailure.unavailable),
+            'pending' => await pending.future,
+            _ => _testHello,
+          };
+        await harness.open(tester, const Size(320, 568));
+        await _tapControl(tester, 'duck-hotspot', settle: phase != 'pending');
+        expect(harness.connectedEndpoints, [duckHotspot]);
+        expect(
+          find.byType(TouchStick),
+          phase == 'unverified' ? findsNWidgets(2) : findsNothing,
+        );
+        final writes = store.saves.length;
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        harness.connectRobot = _provisioningHello;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        pending.complete(await _provisioningHello());
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 12));
+        expect(harness.connectedEndpoints, [duckHotspot]);
+        expect(store.saves, hasLength(writes));
+        expect(store.value?.serial, isNull);
+        expect(find.byType(TouchStick), findsNothing);
+        expectPassive(harness);
+        await _tapControl(tester, 'duck-hotspot');
+        expect(harness.connectedEndpoints, [duckHotspot, duckHotspot]);
+        expect(store.value?.serial, 'fixture-serial');
+        expect(find.byType(TouchStick), findsNWidgets(2));
+        expectPassive(harness);
+      },
+    );
+  }
+  testWidgets('duck hotspot cannot bypass a pending saved identity', (
+    tester,
+  ) async {
+    final pending = Completer<RecentDevice?>();
+    final store = _RecentStore()..pendingLoad = pending.future;
+    final harness = _Harness()
+      ..recentStore = store
+      ..connectRobot = () async => const RobotHello(
+        hostname: 'fixture-duck',
+        serial: 'wrong-serial',
+        version: '40',
+        setupHotspot: true,
+        protocol: RobotProtocol.api40,
+      );
+    await harness.open(tester, const Size(320, 568), settle: false);
+    final hotspot = find.byKey(const Key('duck-hotspot'));
+    if (hotspot.evaluate().isNotEmpty) {
+      await _tapControl(tester, 'duck-hotspot', settle: false);
+    }
+    expect(harness.connections, 0);
+    pending.complete(saved());
+    await tester.pumpAndSettle();
+    if (!harness.connectedEndpoints.contains(duckHotspot)) {
+      await _tapControl(tester, 'duck-hotspot');
+    }
+    expect(harness.connectedEndpoints.last, duckHotspot);
+    expect(harness.statusReads, isEmpty);
+    expect(store.saves, isEmpty);
+    expectPassive(harness);
+  });
+
   for (final language in AppLanguage.values) {
     final english = language == AppLanguage.en;
+    testWidgets(
+      '${language.name} duck hotspot opens only on request without manual address or control',
+      (tester) async {
+        final store = _RecentStore();
+        final harness = _Harness(language: language)
+          ..recentStore = store
+          ..status = _readyStatus(controlled: true)
+          ..connectRobot = () async => const RobotHello(
+            hostname: 'Duck 10.42.0.1',
+            serial: 'fixture-serial',
+            version: '40',
+            setupHotspot: true,
+            protocol: RobotProtocol.api40,
+          );
+        await harness.open(tester, const Size(320, 568));
+        expectSimplePage();
+        expect(harness.connectedEndpoints, isEmpty);
+        _expectLanguage(tester, english);
+        final strings = AppStrings(language);
+        expect(find.text(strings.duckHotspot), findsOneWidget);
+        expect(find.text(strings.duckHotspotHint), findsOneWidget);
+        await _tapControl(tester, 'duck-hotspot');
+        expect(harness.connectedEndpoints, [duckHotspot]);
+        expect(store.saves.single.endpoint, duckHotspot);
+        expect(store.value?.serial, 'fixture-serial');
+        expect(find.byType(TouchStick), findsNWidgets(2));
+        expectSimplePage();
+        _expectLanguage(tester, english);
+        expectPassive(harness);
+        await _tapControl(tester, 'change-network');
+        expect(find.text(strings.changeNetworkHint), findsOneWidget);
+        expectSimplePage();
+        await _press(tester, strings.understood);
+        expect(find.byType(TouchStick), findsNWidgets(2));
+        expect(harness.connectedEndpoints, [duckHotspot]);
+        expectPassive(harness);
+      },
+    );
+
+    testWidgets(
+      '${language.name} duck hotspot rejects wrong or absent serial before accepting the saved duck',
+      (tester) async {
+        final previous = saved();
+        final store = _RecentStore(previous);
+        final harness = _Harness(language: language)
+          ..recentStore = store
+          ..discovery = _ScriptedDiscovery()
+          ..connectRobot = () async =>
+              throw const RobotException(RobotFailure.unavailable);
+        await harness.open(tester, const Size(320, 568));
+        expect(harness.connectedEndpoints, [old]);
+        for (final serial in ['wrong-serial', null]) {
+          harness.connectRobot = () async => RobotHello(
+            hostname: 'fixture-duck',
+            serial: serial,
+            version: '40',
+            setupHotspot: true,
+            protocol: RobotProtocol.api40,
+          );
+          await _tapControl(tester, 'duck-hotspot');
+          expect(harness.connectedEndpoints.last, duckHotspot);
+          expect(harness.statusReads, isEmpty);
+          expect(store.saves, isEmpty);
+          expect(store.value, same(previous));
+          expect(find.byType(TouchStick), findsNothing);
+          expectSimplePage();
+          expectPassive(harness);
+        }
+        harness.connectRobot = _provisioningHello;
+        await _tapControl(tester, 'duck-hotspot');
+        expect(harness.connectedEndpoints, [
+          old,
+          duckHotspot,
+          duckHotspot,
+          duckHotspot,
+        ]);
+        expect(store.saves.single.endpoint, duckHotspot);
+        expect(store.value?.serial, 'fixture-serial');
+        expect(find.byType(TouchStick), findsNWidgets(2));
+        expectPassive(harness);
+      },
+    );
+
     testWidgets(
       '${language.name} startup verifies saved serial and enters drive passively',
       (tester) async {
@@ -3091,20 +3269,22 @@ void _firstDiscoveryTests() {
     );
   }
 
-  testWidgets('an existing legacy entry suppresses first-install search', (
-    tester,
-  ) async {
-    final discovery = _FirstDiscovery()..silent = () async => [online];
-    final harness = _Harness()
-      ..recentStore = _RecentStore(
-        RecentDevice(endpoint: endpoint, nickname: 'Legacy'),
-      )
-      ..discovery = discovery;
-    await harness.open(tester, size);
-    expect(discovery.passive, 0);
-    expect(discovery.requested, 0);
-    expect(harness.connections, 0);
-  });
+  testWidgets(
+    'a legacy entry allows passive discovery without automatic connection',
+    (tester) async {
+      final discovery = _FirstDiscovery()..silent = () async => [online];
+      final harness = _Harness()
+        ..recentStore = _RecentStore(
+          RecentDevice(endpoint: endpoint, nickname: 'Legacy'),
+        )
+        ..discovery = discovery;
+      await harness.open(tester, size);
+      expect(discovery.passive, 1);
+      expect(find.byKey(ValueKey('nearby-device-$endpoint')), findsOneWidget);
+      expect(discovery.requested, 0);
+      expect(harness.connections, 0);
+    },
+  );
 }
 
 void _controlStatusTests() {
@@ -4020,5 +4200,257 @@ void _captureTests() {
         expect(harness.arms, 0);
       },
     );
+  }
+}
+
+void _hotspotTests() {
+  final screenshots = Platform.environment['SHARKDUCK_SETUP_PREVIEWS'];
+  final candidate = BleRobotCandidate(
+    id: 'native',
+    name: 'Duck',
+    native: true,
+    endpoint: RobotEndpoint.parse('192.168.1.92'),
+  );
+  const pending = BleWifiStatus(state: 'connecting', ssid: 'Pocket');
+  final joined = BleWifiStatus(
+    state: 'connected',
+    ssid: 'Pocket',
+    endpoint: _provisioningEndpoint,
+  );
+  for (final language in AppLanguage.values) {
+    final lang = language.name;
+    Future<void> preview(WidgetTester tester, String step) async {
+      expect(find.textContaining('192.168.'), findsNothing);
+      expect(find.byKey(const Key('robot-address')), findsNothing);
+      if (screenshots != null) {
+        await _capture(tester, screenshots, '$lang-$step.png');
+      }
+    }
+
+    testWidgets(
+      '$lang settings return retries discovery once without taking control',
+      (tester) async {
+        final discovery = _FirstDiscovery()..error = 'permission';
+        final harness = _Harness(language: language)..discovery = discovery;
+        const channel = MethodChannel('sharkduck/discovery');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async => null);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await harness.open(tester, const Size(320, 568));
+        await _tapControl(tester, 'search-nearby');
+        await _tapControl(tester, 'discovery-settings');
+        discovery.error = null;
+        discovery.silent = () async => [candidate];
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(discovery.passive + discovery.requested, 3);
+        expect(harness.connections, 0);
+        expect(harness.arms, 0);
+        expect(harness.commands, isEmpty);
+        expect(harness.frames, isEmpty);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(discovery.passive + discovery.requested, 3);
+      },
+    );
+
+    testWidgets(
+      '$lang stale native advertisement rejects another LAN peer and keeps BLE setup',
+      (tester) async {
+        final discovery = _FirstDiscovery()..silent = () async => [candidate];
+        final recent = _RecentStore();
+        final ble = _ProvisioningFixture();
+        final harness = _Harness(language: language)
+          ..discovery = discovery
+          ..bleProvisioner = ble
+          ..recentStore = recent
+          ..connectRobot = _provisioningHello;
+        await harness.open(tester, const Size(320, 568));
+        await _press(tester, 'Duck');
+        expect(harness.connectedEndpoints, [candidate.endpoint]);
+        expect(harness.statusReads, isEmpty);
+        expect(harness.commands, isEmpty);
+        expect(harness.frames, isEmpty);
+        expect(harness.arms, 0);
+        expect(recent.saves, isEmpty);
+        expect(find.byType(TouchStick), findsNothing);
+        await _tapControl(tester, 'ble-device-native');
+        expect(ble.opens, ['native']);
+        expect(ble.session.pins, isEmpty);
+      },
+    );
+
+    testWidgets(
+      '$lang verified serial follows a moved short advertisement without opening GATT',
+      (tester) async {
+        final old = RobotEndpoint.parse('192.168.1.10');
+        final moved = candidate.endpoint!;
+        final discovery = _FirstDiscovery()
+          ..silent = () async => [
+            BleRobotCandidate(
+              id: 'short',
+              name: 'fi',
+              native: true,
+              nameComplete: false,
+              connectable: false,
+              endpoint: moved,
+            ),
+          ];
+        final recent = _RecentStore(
+          RecentDevice(
+            endpoint: old,
+            nickname: 'Duck',
+            serial: 'fixture-serial',
+          ),
+        );
+        final ble = _ProvisioningFixture();
+        final harness = _Harness(language: language)
+          ..discovery = discovery
+          ..recentStore = recent
+          ..bleProvisioner = ble
+          ..status = const RobotStatus(online: true, fallen: false)
+          ..capabilities = const RobotCapabilities();
+        harness.connectRobot = () async {
+          if (harness.connections == 1) {
+            throw const RobotException(RobotFailure.unavailable);
+          }
+          return _provisioningHello();
+        };
+        await harness.open(tester, const Size(320, 568));
+        expect(harness.connectedEndpoints, [old, moved]);
+        expect(recent.value?.endpoint, moved);
+        expect(ble.opens, isEmpty);
+        expect(harness.arms, 0);
+        expect(harness.frames, isEmpty);
+        expect(harness.commands, isEmpty);
+      },
+    );
+
+    for (final twin in [false, true]) {
+      testWidgets(
+        '$lang ambiguous native identity prevents LAN handoff (twin=$twin)',
+        (tester) async {
+          final discovery = _FirstDiscovery()
+            ..silent = () async => [
+              if (twin) candidate,
+              BleRobotCandidate(
+                id: 'alternate',
+                name: 'Duck',
+                nameComplete: twin,
+                native: true,
+                endpoint: candidate.endpoint,
+              ),
+            ];
+          final harness = _Harness(language: language)..discovery = discovery;
+          await harness.open(tester, const Size(320, 568));
+          expect(
+            find.byKey(ValueKey('nearby-device-${candidate.endpoint}')),
+            findsNothing,
+          );
+          expect(find.byKey(const Key('ble-device-alternate')), findsOneWidget);
+          expect(harness.connections, 0);
+        },
+      );
+    }
+
+    for (final outcome in ['success', 'wrong-network', 'cancel', 'timeout']) {
+      testWidgets('$lang mobile hotspot delayed join $outcome', (tester) async {
+        final capture = screenshots != null && outcome == 'success';
+        if (capture) await _loadPreviewFonts(tester);
+        final discovery = _FirstDiscovery()..silent = () async => [candidate];
+        final ble = _ProvisioningFixture();
+        final recent = _RecentStore();
+        final harness = _Harness(language: language)
+          ..discovery = discovery
+          ..bleProvisioner = ble
+          ..recentStore = recent
+          ..status = const RobotStatus(online: true, fallen: false)
+          ..capabilities = const RobotCapabilities()
+          ..connectRobot = _provisioningHello;
+        await harness.open(
+          tester,
+          capture ? const Size(390, 844) : const Size(320, 568),
+        );
+        if (capture) await preview(tester, 'nearby');
+        expect(ble.opens, isEmpty);
+        await _tapControl(tester, 'ble-device-native');
+        expect(harness.connections, 0);
+        expect(ble.session.pins, isEmpty);
+        await _factoryPin(tester);
+        expect(find.byKey(const Key('ble-hotspot-help')), findsOneWidget);
+        await _tapControl(tester, 'ble-hotspot-help');
+        expect(find.text(AppStrings(language).hotspotHelp), findsOneWidget);
+        if (capture) await preview(tester, 'wifi');
+        final ssid = find.byKey(const Key('ble-wifi-ssid'));
+        await tester.ensureVisible(ssid);
+        await tester.enterText(ssid, 'Pocket');
+        final password = find.byKey(const Key('ble-wifi-password'));
+        await tester.ensureVisible(password);
+        await tester.enterText(password, 'Fixture-only-2026');
+        await tester.pumpAndSettle();
+        ble.session.pendingJoin = Completer<BleWifiStatus>()..complete(pending);
+        ble.session.status = pending;
+        await _tapControl(tester, 'ble-wifi-join', settle: false);
+        await tester.pump();
+        expect(harness.connections, 0);
+        if (outcome == 'cancel') await _tapControl(tester, 'ble-cancel');
+        ble.session.status = switch (outcome) {
+          'wrong-network' => BleWifiStatus(
+            state: 'connected',
+            ssid: 'Home',
+            endpoint: _provisioningEndpoint,
+          ),
+          'timeout' => pending,
+          _ => joined,
+        };
+        for (var i = 0; i < 32; i++) {
+          await tester.pump(const Duration(seconds: 2));
+          if (harness.connections > 0) break;
+        }
+        await tester.pumpAndSettle();
+        if (outcome == 'success') {
+          expect(harness.connectedEndpoints, [_provisioningEndpoint]);
+          expect(recent.value?.serial, 'fixture-serial');
+          expect(find.byType(TouchStick), findsNWidgets(2));
+          expect(
+            tester
+                .widgetList<TouchStick>(find.byType(TouchStick))
+                .every((stick) => !stick.enabled),
+            isTrue,
+          );
+          if (capture) await preview(tester, 'drive');
+        } else {
+          expect(harness.connections, 0);
+          expect(recent.saves, isEmpty);
+          if (outcome == 'timeout') {
+            expect(find.byKey(const Key('ble-check-wifi')), findsOneWidget);
+            final reads = ble.session.wifiReads;
+            expect(reads, greaterThan(1));
+            await tester.pump(const Duration(seconds: 60));
+            expect(ble.session.wifiReads, reads);
+          }
+          if (outcome == 'cancel') {
+            expect(ble.session.closed, isTrue);
+            expect(ble.session.wifiReads, 1);
+          }
+        }
+        expect(ble.session.joins, [('Pocket', 'Fixture-only-2026')]);
+        expect(harness.arms, 0);
+        expect(harness.commands, isEmpty);
+        expect(harness.frames, isEmpty);
+        expect(harness.released, 0);
+      });
+    }
   }
 }

@@ -206,10 +206,17 @@ class _BleProvisioningPageState extends State<BleProvisioningPage>
     _password.clear();
     _status = null;
     _pendingSsid = ssid;
-    final status = await link.joinNetwork(
+    var status = await link.joinNetwork(
       ssid,
       password.isEmpty ? null : password,
     );
+    // Some firmware reports a pending join. Never resend credentials.
+    for (var i = 0; i < 6 && status.state == 'connecting'; i++) {
+      if (!_current(generation)) return;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!_current(generation)) return;
+      status = await link.wifiStatus();
+    }
     if (_current(generation)) await _receiveStatus(generation, status);
   }, joining: true);
 
@@ -303,7 +310,9 @@ class _BleProvisioningPageState extends State<BleProvisioningPage>
                 padding: const EdgeInsets.all(16),
                 children: [
                   Text(
-                    identity?.name ?? widget.label,
+                    identity != null && !AppStrings.technicalName(identity.name)
+                        ? identity.name
+                        : widget.label,
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   if (_busy) ...[
@@ -419,6 +428,13 @@ class _BleProvisioningPageState extends State<BleProvisioningPage>
         strings.bleChooseWifi,
         style: Theme.of(context).textTheme.titleMedium,
       ),
+      ExpansionTile(
+        key: const Key('ble-hotspot-help'),
+        tilePadding: EdgeInsets.zero,
+        leading: const Icon(Icons.wifi_tethering),
+        title: Text(strings.changeDuckWifi),
+        children: [Text(strings.hotspotHelp)],
+      ),
       OutlinedButton(
         key: const Key('ble-wifi-scan'),
         onPressed: _busy ? null : _scanWifi,
@@ -460,7 +476,13 @@ class _BleProvisioningPageState extends State<BleProvisioningPage>
           autocorrect: false,
           enableSuggestions: false,
           enableIMEPersonalizedLearning: false,
-          decoration: InputDecoration(labelText: strings.bleWifiPassword),
+          decoration: InputDecoration(
+            labelText: strings.bleWifiPassword,
+            helperText: _selectedNetwork == null
+                ? strings.bleOpenNetwork
+                : null,
+            helperMaxLines: 2,
+          ),
           onChanged: (_) => setState(() {}),
         ),
       const SizedBox(height: 8),

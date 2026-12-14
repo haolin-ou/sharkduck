@@ -66,13 +66,13 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   List<RobotEndpoint> candidates = const [];
   List<BleRobotCandidate> bleCandidates = const [];
   bool _provisioning = false;
+  bool _returningFromSettings = false;
+  Map<RobotEndpoint, BleRobotCandidate> reconfigurable = {};
   bool failedSearch = false;
   bool finding = false, _recover = false, _foreground = true;
   Map<RobotEndpoint, String?> candidateNames = {};
   String duckLabel(String? value, int index) {
-    if (value == null ||
-        value.isEmpty ||
-        RegExp(r'\d+\.\d+\.\d+\.\d+').hasMatch(value)) {
+    if (value == null || value.isEmpty || AppStrings.technicalName(value)) {
       return strings.bleUnnamed(index);
     }
     return value;
@@ -110,7 +110,12 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       await _discover(token, automatic: true);
       if (!current()) return;
       scanning = false;
-      final found = candidates;
+      // Read-only serial verification is safe even for short names,
+      // shared addresses and devices currently refusing GATT.
+      final found = <RobotEndpoint>{
+        ...candidates,
+        for (final robot in bleCandidates) ?robot.endpoint,
+      };
       for (final endpoint in found.take(5)) {
         if (await attempt(endpoint)) return;
       }
@@ -136,6 +141,8 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   LocalizedAppMessage? _setupError;
   _ScanNotice? _scanNotice;
   bool _recentStorageError = false;
+  bool _recentReady = false;
+  bool _hotspotAttempt = false;
   String? get setupMessage => _setupError?.call(strings);
   String? get recentMessage =>
       _recentStorageError ? strings.recentStorageUnavailable : null;
@@ -304,6 +311,8 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       final loaded = await widget.recentDeviceStore.load();
       if (!mounted || revision != _recentRevision) return;
       recentDevice = loaded;
+      _recentReady = true;
+      _recentStorageError = false;
       if (token == scanGeneration &&
           _foreground &&
           page == 0 &&
@@ -311,14 +320,21 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
           !connected) {
         if (loaded != null && loaded.verifiedSerial != null) {
           unawaited(findRecent(loaded));
-        } else if (loaded == null &&
-            widget.discovery is PassiveDeviceDiscovery) {
+        } else if (widget.discovery is PassiveDeviceDiscovery) {
           unawaited(scan(firstLaunch: true));
         }
       }
     } catch (_) {
       if (!mounted || revision != _recentRevision) return;
       _recentStorageError = true;
+      if (token == scanGeneration &&
+          _foreground &&
+          page == 0 &&
+          !connecting &&
+          !connected &&
+          widget.discovery is PassiveDeviceDiscovery) {
+        unawaited(scan(firstLaunch: true));
+      }
     }
     refreshView();
   }
@@ -332,6 +348,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   void _updateRecent(RecentDevice? next) {
     final revision = ++_recentRevision;
     recentDevice = next;
+    _recentReady = true;
     _recentStorageError = false;
     final store = widget.recentDeviceStore;
     // Order native writes even if a save is still pending when Remove is tapped.
@@ -464,6 +481,23 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       refreshView();
       unawaited(session.resume());
+      if (_returningFromSettings) {
+        _returningFromSettings = false;
+        if (!connected &&
+            !connecting &&
+            !scanning &&
+            !finding &&
+            !_provisioning &&
+            page == 0) {
+          final known = recentDevice;
+          if (known != null && known.verifiedSerial != null) {
+            unawaited(findRecent(known));
+          } else {
+            unawaited(scan(firstLaunch: true));
+          }
+          return;
+        }
+      }
       return;
     }
     _restoringDisplay = null;
@@ -532,9 +566,69 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     }
   }
 
+  static const _duckHotspotHost = '10.42.0.1';
+
+  Future<void> connectHotspot() async {
+    if (!_foreground ||
+        !_recentReady ||
+        connected ||
+        connecting ||
+        finding ||
+        _provisioning) {
+      return;
+    }
+    await connect(RobotEndpoint.parse(_duckHotspotHost), null, true);
+  }
+
+  Future<void> showChangeNetwork() async {
+    stop();
+    await showDialog<void>(
+      context: context,
+      animationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (context) {
+        final text = _routeStrings(context);
+        return AlertDialog(
+          scrollable: true,
+          title: Text(text.changeNetwork),
+          content: Text(text.changeNetworkHint),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(text.understood),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> connectNearby(RobotEndpoint target) async {
+    final native = reconfigurable[target];
+    if (native == null) return connect(target);
+    final name = native.name!;
+    // A different advertised name may be a new duck. Require the selected
+    // BLE device's own PIN handoff instead of trusting the address alone.
+    if (widget.bleProvisioner != null &&
+        (!_recentReady ||
+            (recentDevice?.verifiedSerial != null &&
+                recentDevice?.nickname != name))) {
+      return _provision(
+        native,
+        duckLabel(name, candidates.indexOf(target) + 1),
+      );
+    }
+    await connect(
+      target,
+      BleRobotIdentity(name: name, serial: recentDevice?.verifiedSerial),
+    );
+  }
+
   Future<void> connect([
     RobotEndpoint? selected,
     BleRobotIdentity? expected,
+    bool hotspot = false,
   ]) async {
     if (connecting) return;
     RobotEndpoint target;
@@ -548,6 +642,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       return;
     }
     _recover = false;
+    _hotspotAttempt = hotspot;
     FocusScope.of(context).unfocus();
     stop();
     cancelScan();
@@ -558,11 +653,23 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     if (selected == null) {
       address.text = target.port == 8091 ? target.host : target.toString();
     }
+    final retrySetup = hotspot ? null : reconfigurable[target];
     await session.connect(
       target,
       expectedName: expected?.name,
-      expectedSerial: expected?.serial,
+      expectedSerial: hotspot ? recentDevice?.verifiedSerial : expected?.serial,
+      singleAttempt: hotspot || target.host == _duckHotspotHost,
     );
+    if (mounted &&
+        retrySetup != null &&
+        session.endpoint == target &&
+        session.state == RobotConnectionState.failed &&
+        !scanning &&
+        !finding &&
+        _foreground) {
+      candidates = [target];
+      refreshView();
+    }
   }
 
   void editAddress(String _) {
@@ -580,10 +687,12 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
 
   Future<void> openDiscoverySettings() async {
     try {
+      _returningFromSettings = true;
       await AndroidDeviceDiscovery.openSettings(
         app: _scanNotice == _ScanNotice.permission,
       );
     } catch (_) {
+      _returningFromSettings = false;
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(strings.openSettingsManually)));
@@ -616,6 +725,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
 
   Future<void> _discover(int generation, {required bool automatic}) async {
     candidateNames = {};
+    reconfigurable = {};
     try {
       final discovery = widget.discovery;
       if (discovery is ProvisionableDeviceDiscovery) {
@@ -623,14 +733,44 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
             ? await discovery.scanAutomatically()
             : await discovery.scanRobots();
         if (!mounted || generation != scanGeneration) return;
+        // An advertised address may belong to the previous Wi-Fi.
+        // Keep the exact BLE handle even when LAN connection is offered.
+        // A short name or duplicate address cannot identify the LAN peer.
+        // In these cases require a BLE identity handoff instead.
+        final ambiguous = <RobotEndpoint>{
+          for (final robot in result)
+            if (robot.native &&
+                robot.endpoint != null &&
+                (!robot.nameComplete ||
+                    robot.name == null ||
+                    !robot.connectable ||
+                    result
+                            .where((other) => other.endpoint == robot.endpoint)
+                            .length !=
+                        1))
+              robot.endpoint!,
+        };
+        reconfigurable = {
+          for (final robot in result)
+            if (robot.native &&
+                robot.endpoint != null &&
+                !ambiguous.contains(robot.endpoint))
+              robot.endpoint!: robot,
+        };
         candidateNames = {
           for (final robot in result)
             if (robot.endpoint != null) robot.endpoint!: robot.name,
         };
-        candidates = {for (final candidate in result) ?candidate.endpoint}
-            .toList();
+        candidates = {
+          for (final candidate in result)
+            if (!ambiguous.contains(candidate.endpoint)) ?candidate.endpoint,
+        }.toList();
         bleCandidates = result
-            .where((candidate) => candidate.endpoint == null)
+            .where(
+              (candidate) =>
+                  candidate.endpoint == null ||
+                  (candidate.native && ambiguous.contains(candidate.endpoint)),
+            )
             .toList();
       } else {
         final result = await discovery.scan();

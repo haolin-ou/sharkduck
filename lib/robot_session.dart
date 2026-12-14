@@ -43,6 +43,9 @@ class RobotSession extends ChangeNotifier {
   RobotConnectionState state = RobotConnectionState.disconnected;
   RobotEndpoint? endpoint;
   String? _expectedName, _expectedSerial;
+  // Keep one-shot targets out of retry and resume until an online peer has
+  // supplied a stable serial. Different hotspots reuse the same address.
+  bool _requiresSelection = false;
   RobotHello? hello;
   String? verifiedSerial;
   RobotStatus? status;
@@ -247,6 +250,7 @@ class RobotSession extends ChangeNotifier {
     if (_disposed) return;
     _asleep = false;
     endpoint = target;
+    _requiresSelection = singleAttempt;
     _expectedName = expectedName;
     _expectedSerial = expectedSerial;
     _retryCount = 0;
@@ -335,6 +339,7 @@ class RobotSession extends ChangeNotifier {
       }
       verifiedSerial = usableSerial(native?.serial);
       _expectedSerial ??= verifiedSerial;
+      if (verifiedSerial != null) _requiresSelection = false;
       hello = identity;
       if (identity.protocol != RobotProtocol.api40) {
         _recordHttp(started, snapshot);
@@ -371,6 +376,7 @@ class RobotSession extends ChangeNotifier {
   Future<void> suspend() async {
     if (_asleep || _disposed) return;
     _asleep = true;
+    if (_requiresSelection) endpoint = null;
     await _detach(RobotConnectionState.suspended);
   }
 
@@ -576,6 +582,7 @@ class RobotSession extends ChangeNotifier {
     _stopMonitoring();
     final release = stopInput();
     unawaited(release.whenComplete(api.close));
+    if (_requiresSelection) endpoint = null;
     state = RobotConnectionState.failed;
     capabilityState = RobotCapabilityState.idle;
     _feedback = message;

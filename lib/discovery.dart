@@ -10,13 +10,14 @@ class BleRobotCandidate {
     this.name,
     this.endpoint,
     this.connectable = true,
+    this.native = false,
     this.nameComplete = true,
   });
 
   final String id;
   final String? name;
   final RobotEndpoint? endpoint;
-  final bool connectable, nameComplete;
+  final bool connectable, nameComplete, native;
 }
 
 abstract interface class DeviceDiscovery {
@@ -74,6 +75,7 @@ class AndroidDeviceDiscovery implements PassiveDeviceDiscovery {
       id: id,
       name: name == '' ? null : name,
       endpoint: endpoint,
+      native: value['native'] == true,
       connectable: value['connectable'] == true,
       nameComplete: value['nameComplete'] == true,
     );

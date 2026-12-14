@@ -17,16 +17,16 @@ const dashboardSystemBars = SystemUiOverlayStyle(
 
 ThemeData sharkDuckTheme() {
   const colors = ColorScheme.light(
-    primary: Color(0xff185aca),
+    primary: Color(0xff075584),
     onPrimary: Color(0xffffffff),
-    primaryContainer: Color(0xffe9f1ff),
-    onPrimaryContainer: Color(0xff114fae),
+    primaryContainer: Color(0xffe0f2fc),
+    onPrimaryContainer: Color(0xff083f64),
     secondary: Color(0xff9c4907),
     onSecondary: Color(0xffffffff),
     secondaryContainer: Color(0xfffff1db),
     onSecondaryContainer: Color(0xff904008),
     surface: Color(0xffffffff),
-    onSurface: Color(0xff18181b),
+    onSurface: Color(0xff0b2a41),
     onSurfaceVariant: Color(0xff52525b),
     surfaceContainerLow: Color(0xffffffff),
     surfaceContainer: Color(0xfff4f4f5),

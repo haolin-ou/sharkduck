@@ -106,9 +106,16 @@ extension _DashboardPanels on _DashboardState {
               runSpacing: 3,
               children: [
                 if (session.hello?.hostname != null)
-                  Text(session.hello!.hostname, style: secondaryText),
-                if (session.protocol == RobotProtocol.api40)
-                  Text(strings.api40ReadOnlyBadge, style: secondaryText),
+                  Text(
+                    duckLabel(session.hello!.hostname, 1),
+                    style: secondaryText,
+                  ),
+                TextButton.icon(
+                  key: const Key('change-network'),
+                  onPressed: showChangeNetwork,
+                  icon: const Icon(Icons.wifi_rounded, size: 18),
+                  label: Text(strings.changeNetwork),
+                ),
                 SizedBox(width: double.infinity, child: driveMeters()),
                 SizedBox(width: double.infinity, child: controlSummary()),
               ],
@@ -244,8 +251,11 @@ extension _DashboardPanels on _DashboardState {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (failed) ...[
-          Text(strings.connectionNextStep, style: secondaryText),
-          if (session.endpoint != null)
+          Text(
+            _hotspotAttempt ? strings.hotspotRetry : strings.connectionNextStep,
+            style: secondaryText,
+          ),
+          if (!_hotspotAttempt && session.endpoint != null)
             FilledButton.icon(
               key: const Key('retry-connection'),
               onPressed: session.retryConnection,
@@ -370,9 +380,29 @@ extension _DashboardPanels on _DashboardState {
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.bluetooth_connected),
             title: Text(duckLabel(candidateNames[candidate], index + 1)),
+            subtitle:
+                reconfigurable[candidate] != null &&
+                    widget.bleProvisioner != null
+                ? Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      key: ValueKey(
+                        'ble-device-${reconfigurable[candidate]!.id}',
+                      ),
+                      onPressed: connecting
+                          ? null
+                          : () => _provision(
+                              reconfigurable[candidate]!,
+                              duckLabel(candidateNames[candidate], index + 1),
+                            ),
+                      icon: const Icon(Icons.wifi_rounded),
+                      label: Text(strings.changeDuckWifi),
+                    ),
+                  )
+                : null,
             trailing: const Icon(Icons.chevron_right),
             enabled: !connecting,
-            onTap: () => connect(candidate),
+            onTap: () => connectNearby(candidate),
           ),
         for (final (ordinal, candidate) in bleCandidates.indexed)
           ListTile(
@@ -429,6 +459,32 @@ extension _DashboardPanels on _DashboardState {
                 : strings.searchNearby,
           ),
         ),
+      if (MediaQuery.sizeOf(context).height <= 400 &&
+          !scanning &&
+          _scanNotice == null &&
+          recentDevice == null &&
+          candidates.isEmpty &&
+          bleCandidates.isEmpty)
+        Text(
+          strings.allowNearby,
+          style: secondaryText,
+          textAlign: TextAlign.center,
+        ),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(
+        key: const Key('duck-hotspot'),
+        onPressed: _recentReady && !connecting ? connectHotspot : null,
+        icon: const Icon(Icons.wifi_tethering),
+        label: Text(strings.duckHotspot, textAlign: TextAlign.center),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        strings.duckHotspotHint,
+        style: secondaryText,
+        textAlign: TextAlign.center,
+      ),
+      if (!_recentReady && _recentStorageError)
+        TextButton(onPressed: _loadRecent, child: Text(strings.reloadRecent)),
       if (recentDevice case final device?) ...[
         const SizedBox(height: 8),
         Text(
