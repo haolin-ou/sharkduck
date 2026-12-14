@@ -128,7 +128,8 @@ class AppStrings {
   String get bleSetupFailed => _text('蓝牙配网失败。', 'Bluetooth setup failed.');
   String get bleUnsupportedChoice => _text('不支持此网络', 'Unsupported network');
   String get searchNearby => _text('搜索附近鸭鸭', 'Search nearby');
-  String get nearbySetup => _text('附近连接', 'Nearby connection');
+  String get nearbySetup =>
+      _text('开启蓝牙，靠近鸭鸭', 'Move closer with Bluetooth\u00a0on');
   String get nearbyPickDevice =>
       _text('点选地址，确认能连上鸭鸭。', 'Tap an address to connect.');
   String get manualSetup => _text('手动输入 IP', 'Enter IP manually');
@@ -136,7 +137,9 @@ class AppStrings {
   String get removeRecent => _text('移除最近设备', 'Remove recent device');
   String get recentStorageUnavailable =>
       _text('无法更新本机的最近设备记录。', 'Could not update recent devices on this phone.');
-  String get networkSetupTitle => _text('先连到同一网络', 'Join the same network');
+  String get manualNetworkHint =>
+      _text('手动连接时，手机和鸭鸭需在同一网络。', 'Use the same network on both devices.');
+  String get networkSetupTitle => _text('网络连接帮助', 'Network connection help');
   String get networkSetupDetails => _text(
     '让手机和鸭鸭连同一个 Wi-Fi，或让鸭鸭连手机热点。\n'
         '如果鸭鸭开着自己的热点，先让手机连上。已安装 V340 手机中控时，可在 App 手输默认 IP 10.42.0.1。'

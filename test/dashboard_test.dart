@@ -137,9 +137,89 @@ void main() {
     );
   }
   final captureDir = Platform.environment['SHARKDUCK_SCREENSHOTS'];
+  for (final language in AppLanguage.values) {
+    for (final (name, size, scale) in [
+      ('phone', const Size(390, 844), 1.0),
+      ('narrow', const Size(320, 640), 1.0),
+      ('large', const Size(360, 740), 1.3),
+      ('landscape', const Size(920, 560), 1.0),
+      ('compact', const Size(640, 320), 1.0),
+    ]) {
+      testWidgets('balanced actions ${language.name} $name', (tester) async {
+        if (captureDir != null) await _loadPreviewFonts(tester);
+        final dispatcher = tester.binding.platformDispatcher;
+        dispatcher.textScaleFactorTestValue = scale;
+        addTearDown(dispatcher.clearTextScaleFactorTestValue);
+        final app = _Harness(language: language)
+          ..languageStore = _LanguageStore(
+            language == AppLanguage.en
+                ? LanguagePreference.en
+                : LanguagePreference.zh,
+          );
+        await app.open(tester, size);
+        final strings = AppStrings(language);
+        final prefix = '${language.name}-$name';
+        expect(find.byKey(const Key('open-settings')), findsOneWidget);
+        if (captureDir != null) {
+          await _capture(tester, captureDir, '$prefix.png');
+        }
+        await app.connect(tester);
+        if (captureDir != null) {
+          await _capture(tester, captureDir, '$prefix-connected.png');
+        }
+        Rect button(String label) => tester.getRect(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+          ),
+        );
+        final actions = [
+          strings.powerOnPrep,
+          strings.stand,
+          strings.releaseTorque,
+          strings.sit,
+        ].map(button).toList();
+        for (final rect in actions) {
+          expect(rect.shortestSide, greaterThanOrEqualTo(48));
+        }
+        expect(actions[0].top, actions[1].top);
+        expect(actions[2].top, actions[3].top);
+        if (actions[0].top != actions[2].top) {
+          expect(actions[0].left, actions[2].left);
+          expect(actions[1].left, actions[3].left);
+          expect(actions[2].top - actions[0].bottom, greaterThanOrEqualTo(8));
+        }
+        if (name == 'narrow' && language == AppLanguage.en) {
+          expect(actions[2].top, greaterThan(actions[0].top));
+        }
+        expect(button(strings.walk).width, button(strings.head).width);
+        final short = button(strings.shortQuack);
+        final hold = tester.getRect(find.byType(HoldSound));
+        expect(short.width, hold.width);
+        expect(short.top, hold.top);
+        expect(short.height, hold.height);
+        await app.pads(tester);
+        expect(find.byType(TouchStick).hitTestable(), findsNWidgets(2));
+        expect(find.text(strings.stopInput).hitTestable(), findsOneWidget);
+        if (captureDir != null) {
+          await _capture(tester, captureDir, '$prefix-pads.png');
+        }
+        await tester.ensureVisible(find.byType(HoldSound));
+        await tester.pumpAndSettle();
+        expect(find.byType(HoldSound).hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
   if (captureDir != null) {
     testWidgets('capture rendered Flutter dashboard preview', (tester) async {
       await _loadPreviewFonts(tester);
+      final phone = _Harness();
+      await phone.open(tester, const Size(390, 844));
+      await _capture(tester, captureDir, 'flutter-preview-phone.png');
+      await phone.connect(tester);
+      await _capture(tester, captureDir, 'flutter-preview-phone-connected.png');
+      await tester.pumpWidget(const SizedBox.shrink());
       final harness = _Harness();
       await harness.open(tester, const Size(920, 560));
       await _capture(tester, captureDir, 'flutter-preview-disconnected.png');
@@ -904,6 +984,19 @@ void _testLocales() {
         await harness.open(tester, size);
 
         final help = find.textContaining('http://10.42.0.1:8088');
+        final toggle = label('网络连接帮助', 'Network connection help');
+        expect(help, findsNothing);
+        expect(find.byKey(const Key('robot-address')), findsOneWidget);
+        expect(
+          find.text(
+            label(
+              '手动连接时，手机和鸭鸭需在同一网络。',
+              'Use the same network on both devices.',
+            ),
+          ),
+          findsOneWidget,
+        );
+        await _press(tester, toggle);
         expect(help, findsOneWidget);
         final copy = tester.widget<Text>(help).data!;
         final hotspot = label(
@@ -943,6 +1036,8 @@ void _testLocales() {
           isTrue,
         );
         expect(harness.connections, 0);
+        await _press(tester, toggle);
+        expect(help, findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1014,6 +1109,7 @@ void _testLocales() {
         later.complete([endpoint]);
         await tester.pumpAndSettle();
         expect(find.byKey(ValueKey('nearby-device-$endpoint')), findsOneWidget);
+        await _press(tester, AppStrings(language).networkSetupTitle);
         expect(
           find.text(AppStrings(language).manualAddressHelp),
           findsOneWidget,

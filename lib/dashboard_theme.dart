@@ -1,40 +1,42 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const dashboardBackground = Color(0xff081421);
+const dashboardBackground = Color(0xfff4f4f5);
+const dashboardOnline = Color(0xff16804a);
 
 const dashboardSystemBars = SystemUiOverlayStyle(
   statusBarColor: Colors.transparent,
-  statusBarIconBrightness: Brightness.light,
-  statusBarBrightness: Brightness.dark,
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
   systemStatusBarContrastEnforced: false,
   systemNavigationBarColor: dashboardBackground,
   systemNavigationBarDividerColor: Colors.transparent,
-  systemNavigationBarIconBrightness: Brightness.light,
+  systemNavigationBarIconBrightness: Brightness.dark,
   systemNavigationBarContrastEnforced: false,
 );
 
 ThemeData sharkDuckTheme() {
-  const colors = ColorScheme.dark(
-    primary: Color(0xff77deef),
-    onPrimary: Color(0xff05282f),
-    primaryContainer: Color(0xff153744),
-    onPrimaryContainer: Color(0xffbbf5fd),
-    secondary: Color(0xffffb27e),
-    onSecondary: Color(0xff371d0e),
-    secondaryContainer: Color(0xff3a2b25),
-    onSecondaryContainer: Color(0xffffd1ad),
-    surface: Color(0xff122437),
-    onSurface: Color(0xffeff7ff),
-    onSurfaceVariant: Color(0xffa9bdcf),
-    surfaceContainerLow: Color(0xff0e1d2d),
-    surfaceContainer: Color(0xff122437),
-    surfaceContainerHigh: Color(0xff1a3045),
-    surfaceContainerHighest: Color(0xff20394f),
-    outline: Color(0xff6b8396),
-    outlineVariant: Color(0xff30485d),
-    error: Color(0xffffae9e),
-    onError: Color(0xff3e120c),
+  const colors = ColorScheme.light(
+    primary: Color(0xff185aca),
+    onPrimary: Color(0xffffffff),
+    primaryContainer: Color(0xffe9f1ff),
+    onPrimaryContainer: Color(0xff114fae),
+    secondary: Color(0xff9c4907),
+    onSecondary: Color(0xffffffff),
+    secondaryContainer: Color(0xfffff1db),
+    onSecondaryContainer: Color(0xff904008),
+    surface: Color(0xffffffff),
+    onSurface: Color(0xff18181b),
+    onSurfaceVariant: Color(0xff52525b),
+    surfaceContainerLow: Color(0xffffffff),
+    surfaceContainer: Color(0xfff4f4f5),
+    surfaceContainerHigh: Color(0xffe4e4e7),
+    surfaceContainerHighest: Color(0xffffffff),
+    outline: Color(0xff73737e),
+    outlineVariant: Color(0xffd8d8de),
+    error: Color(0xffbc2626),
+    onError: Color(0xffffffff),
+    surfaceTint: Colors.transparent,
   );
   final base = ThemeData(
     colorScheme: colors,
@@ -42,20 +44,40 @@ ThemeData sharkDuckTheme() {
   );
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
   final buttons = ButtonStyle(
+    animationDuration: Duration.zero,
+    overlayColor: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.pressed)
+          ? Colors.black.withValues(alpha: .12)
+          : null,
+    ),
     shape: WidgetStatePropertyAll(shape),
     minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
     padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 13)),
   );
   final type = base.textTheme;
   return base.copyWith(
-    filledButtonTheme: FilledButtonThemeData(style: buttons),
+    filledButtonTheme: FilledButtonThemeData(
+      style: buttons.copyWith(
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (s) =>
+              s.contains(WidgetState.disabled) ? colors.surfaceContainer : null,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.disabled) ? colors.outline : null,
+        ),
+      ),
+    ),
     outlinedButtonTheme: OutlinedButtonThemeData(style: buttons),
     textButtonTheme: TextButtonThemeData(style: buttons),
     chipTheme: base.chipTheme.copyWith(
       shape: shape,
       showCheckmark: false,
-      backgroundColor: colors.surfaceContainerLow,
+      backgroundColor: colors.surfaceContainer,
       selectedColor: colors.primaryContainer,
+      secondaryLabelStyle: type.labelLarge?.copyWith(
+        color: colors.onPrimaryContainer,
+        fontWeight: FontWeight.w600,
+      ),
       side: BorderSide.none,
     ),
     textTheme: type.copyWith(
@@ -63,7 +85,7 @@ ThemeData sharkDuckTheme() {
         fontSize: 21,
         fontWeight: FontWeight.w700,
         letterSpacing: -.25,
-        height: 1.15,
+        height: 1.2,
       ),
       titleMedium: type.titleMedium?.copyWith(
         fontWeight: FontWeight.w600,
@@ -75,8 +97,12 @@ ThemeData sharkDuckTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: colors.surfaceContainerLow,
+      fillColor: dashboardBackground,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: colors.outlineVariant),
+      ),
     ),
   );
 }

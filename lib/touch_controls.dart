@@ -133,10 +133,10 @@ class _StickPainter extends CustomPainter {
     final center = size.center(Offset.zero);
     final radius = size.shortestSide * .46;
     final tracking = enabled && pressed;
-    final paint = Paint()..color = colors.surfaceContainerLow;
+    final paint = Paint()..color = colors.surfaceContainer;
     canvas.drawCircle(center, radius, paint);
 
-    paint.color = tracking ? colors.primaryContainer : colors.surfaceContainer;
+    paint.color = tracking ? colors.primaryContainer : colors.surface;
     canvas.drawCircle(center, radius * .70, paint);
 
     paint
@@ -146,7 +146,7 @@ class _StickPainter extends CustomPainter {
     canvas.drawCircle(center, radius, paint);
 
     paint
-      ..color = colors.outlineVariant
+      ..color = colors.outline
       ..strokeWidth = 1;
     for (final axis in const [
       Offset(1, 0),
@@ -225,16 +225,16 @@ class _HoldSoundState extends State<HoldSound> {
         onPointerUp: (event) => _end(event, cancel: false),
         onPointerCancel: (event) => _end(event, cancel: true),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 15),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           constraints: const BoxConstraints(minHeight: 48),
           decoration: BoxDecoration(
             color: activePointer == null
-                ? colors.surfaceContainerLow
+                ? colors.surfaceContainer
                 : colors.primaryContainer,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
                 Icons.record_voice_over_outlined,
@@ -242,10 +242,13 @@ class _HoldSoundState extends State<HoldSound> {
                 color: widget.enabled ? colors.primary : colors.outline,
               ),
               const SizedBox(width: 6),
-              Text(
-                widget.strings.holdLongQuack,
-                style: TextStyle(
-                  color: widget.enabled ? colors.onSurface : colors.outline,
+              Flexible(
+                child: Text(
+                  widget.strings.holdLongQuack,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: widget.enabled ? colors.primary : colors.outline,
+                  ),
                 ),
               ),
             ],

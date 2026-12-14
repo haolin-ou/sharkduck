@@ -11,10 +11,10 @@ SharkDuck is an Android app for Microduck robots. It connects over the local net
 
 ## Download
 
-[SharkDuck v0.1.4](https://github.com/haolin-ou/sharkduck/releases/tag/v0.1.4) includes one Android APK with Chinese and English.
+[SharkDuck v0.1.5](https://github.com/haolin-ou/sharkduck/releases/tag/v0.1.5) includes one Android APK with Chinese and English.
 
-- [Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.4/SharkDuck-release.apk)
-- [SHA-256 checksums](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.4/SHA256SUMS)
+- [Android APK](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.5/SharkDuck-release.apk)
+- [SHA-256 checksums](https://github.com/haolin-ou/sharkduck/releases/download/v0.1.5/SHA256SUMS)
 
 Open **Settings → App language** and choose **Follow system**, **简体中文**, or **English**. Your choice takes effect immediately and is saved across restarts. Follow system uses Simplified Chinese when Android's language is Chinese and English for other system languages.
 

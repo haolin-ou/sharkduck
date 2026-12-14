@@ -484,6 +484,10 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: palette.error,
+                  foregroundColor: palette.onError,
+                ),
                 child: Text(dialogStrings.confirmRelease),
               ),
             ],
@@ -525,6 +529,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, outer) => SingleChildScrollView(
+                  key: ValueKey(connected),
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
                   child: Center(
                     child: ConstrainedBox(
@@ -623,27 +628,34 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       children: [
         DecoratedBox(
           decoration: BoxDecoration(
-            color: palette.primaryContainer,
+            color: palette.onSurface,
             borderRadius: BorderRadius.circular(10),
           ),
           child: Padding(
             padding: const EdgeInsets.all(7),
-            child: Icon(Icons.waves, color: palette.primary, size: 19),
+            child: Icon(Icons.waves, color: palette.surface, size: 19),
           ),
         ),
         const SizedBox(width: 9),
         Expanded(
-          child: Text(
-            strings.appTitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleLarge,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              strings.appTitle,
+              maxLines: 1,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
           ),
         ),
+        if (connected) const SizedBox(width: 10),
         if (connected)
           TextButton.icon(
             onPressed: stop,
-            style: TextButton.styleFrom(foregroundColor: palette.secondary),
+            style: TextButton.styleFrom(
+              foregroundColor: palette.onSecondaryContainer,
+              backgroundColor: palette.secondaryContainer,
+            ),
             icon: const Icon(Icons.stop_circle_outlined, size: 19),
             label: Text(strings.stopInput),
           ),
@@ -661,37 +673,87 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   Widget navigation() {
     final labels = [strings.drive, strings.telemetry, strings.diagnostics];
     return Padding(
-      padding: const EdgeInsets.only(left: 12, right: 12, top: 2),
-      child: Material(
-        color: palette.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(13),
-        child: Row(
+      padding: EdgeInsets.only(
+        left: 12,
+        right: 12,
+        top: MediaQuery.sizeOf(context).height > 400 ? 10 : 2,
+      ),
+      child: segments(labels, page, selectPage),
+    );
+  }
+
+  Widget segments(
+    List<String> labels,
+    int selected,
+    ValueChanged<int> onSelect,
+  ) => Material(
+    color: palette.surfaceContainerHigh,
+    borderRadius: BorderRadius.circular(16),
+    child: Stack(
+      children: [
+        Positioned.fill(
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: AnimatedAlign(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 210),
+              curve: Curves.easeOutCubic,
+              alignment: AlignmentDirectional(
+                2 * selected / (labels.length - 1) - 1,
+                0,
+              ),
+              child: FractionallySizedBox(
+                widthFactor: 1 / labels.length,
+                heightFactor: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: palette.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Row(
           children: [
             for (var index = 0; index < labels.length; index++)
               Expanded(
                 child: Semantics(
-                  selected: index == page,
+                  selected: index == selected,
                   child: TextButton(
-                    onPressed: () => selectPage(index),
+                    onPressed: () => onSelect(index),
                     style: TextButton.styleFrom(
-                      foregroundColor: index == page
-                          ? palette.primary
+                      foregroundColor: index == selected
+                          ? palette.onSurface
                           : palette.onSurfaceVariant,
-                      backgroundColor: index == page
-                          ? palette.primaryContainer
-                          : Colors.transparent,
+                      animationDuration: Duration.zero,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
+                        horizontal: 2,
                         vertical: 7,
                       ),
                     ),
-                    child: Text(labels[index], textAlign: TextAlign.center),
+                    child: Text(
+                      labels[index],
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize:
+                            labels.length == 3 &&
+                                MediaQuery.sizeOf(context).width < 380
+                            ? 13
+                            : null,
+                        fontWeight: index == selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
                   ),
                 ),
               ),
           ],
         ),
-      ),
-    );
-  }
+      ],
+    ),
+  );
 }

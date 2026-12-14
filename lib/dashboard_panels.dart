@@ -40,12 +40,37 @@ extension _DashboardPanels on _DashboardState {
       RobotConnectionState.failed =>
         session.feedback ?? strings.connectionFailed,
     };
+    if (!connected && !failed && !connecting) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 14),
+            child: Semantics(
+              header: true,
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.4),
+              ),
+            ),
+          ),
+          setup(wide: wide, failed: false),
+        ],
+      );
+    }
     return panel(
       label,
-      connected ? Icons.circle : Icons.lan_outlined,
+      connected
+          ? Icons.circle
+          : failed
+          ? Icons.error_outline
+          : Icons.lan_outlined,
       compact: connected,
-      titleIconColor: session.status?.online == true
-          ? palette.primary
+      titleIconColor: failed
+          ? palette.error
+          : session.status?.online == true
+          ? dashboardOnline
           : palette.onSurfaceVariant,
       trailing: connected
           ? TextButton(
@@ -74,12 +99,16 @@ extension _DashboardPanels on _DashboardState {
                   ),
                 if (session.protocol == RobotProtocol.api40)
                   Text(strings.api40ReadOnlyBadge, style: secondaryText),
-                Text(
-                  authorityText(),
-                  style: secondaryText?.copyWith(
-                    color: session.authority == ControlAuthority.physical
-                        ? palette.secondary
-                        : palette.primary,
+                SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    authorityText(),
+                    style: secondaryText?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: session.authority == ControlAuthority.physical
+                          ? palette.secondary
+                          : palette.primary,
+                    ),
                   ),
                 ),
               ],
@@ -89,17 +118,17 @@ extension _DashboardPanels on _DashboardState {
   }
 
   Widget setup({required bool wide, required bool failed}) {
-    final nearby = nearbySetup();
-    final manual = manualSetup();
-    final networkHelp = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          strings.networkSetupTitle,
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
-        Text(strings.networkSetupDetails, style: secondaryText),
-      ],
+    final nearby = Material(
+      color: palette.surface,
+      shape: panelShape,
+      child: Padding(padding: const EdgeInsets.all(16), child: nearbySetup()),
+    );
+    final manual = Material(
+      color: failed || connecting
+          ? palette.surface
+          : palette.surfaceContainerLow,
+      shape: panelShape,
+      child: Padding(padding: const EdgeInsets.all(16), child: manualSetup()),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -125,28 +154,49 @@ extension _DashboardPanels on _DashboardState {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(child: nearby),
-              const SizedBox(width: 24),
+              const SizedBox(width: 12),
               Expanded(child: manual),
             ],
           )
         else ...[
           nearby,
-          const Divider(height: 24),
+          const SizedBox(height: 12),
           manual,
         ],
-        const Divider(height: 24),
-        networkHelp,
       ],
     );
   }
 
   Widget nearbySetup() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text(strings.nearbySetup, style: Theme.of(context).textTheme.titleSmall),
-      const SizedBox(height: 4),
+      if (MediaQuery.sizeOf(context).height > 400)
+        Center(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: palette.primaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Icon(
+                Icons.radar_rounded,
+                color: palette.primary,
+                size: 38,
+              ),
+            ),
+          ),
+        ),
+      const SizedBox(height: 10),
+      Text(
+        strings.nearbySetup,
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      const SizedBox(height: 14),
       FilledButton.icon(
         key: const Key('search-nearby'),
+        style: FilledButton.styleFrom(minimumSize: const Size(48, 54)),
         onPressed: connecting ? null : scan,
         icon: Icon(scanning ? Icons.close : Icons.bluetooth_searching),
         label: Text(scanning ? strings.cancelSearch : strings.searchNearby),
@@ -245,8 +295,10 @@ extension _DashboardPanels on _DashboardState {
   Widget manualSetup() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(strings.manualSetup, style: Theme.of(context).textTheme.titleSmall),
-      const SizedBox(height: 6),
+      Text(strings.manualSetup, style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 4),
+      Text(strings.manualNetworkHint, style: secondaryText),
+      const SizedBox(height: 12),
       TextField(
         controller: address,
         key: const Key('robot-address'),
@@ -263,14 +315,43 @@ extension _DashboardPanels on _DashboardState {
           errorMaxLines: 3,
         ),
       ),
-      const SizedBox(height: 4),
-      FilledButton.tonalIcon(
-        key: const Key('manual-connect'),
-        onPressed: connecting || address.text.trim().isEmpty ? null : connect,
-        icon: const Icon(Icons.link),
-        label: Text(strings.connect),
+      const SizedBox(height: 8),
+      SizedBox(
+        width: double.infinity,
+        child: FilledButton.tonalIcon(
+          style: FilledButton.styleFrom(
+            backgroundColor: palette.primaryContainer,
+            foregroundColor: palette.onPrimaryContainer,
+          ),
+          key: const Key('manual-connect'),
+          onPressed: connecting || address.text.trim().isEmpty ? null : connect,
+          icon: const Icon(Icons.link),
+          label: Text(strings.connect),
+        ),
       ),
-      Text(strings.manualAddressHelp, style: secondaryText),
+      const SizedBox(height: 10),
+      ExpansionTile(
+        expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
+        tilePadding: EdgeInsets.zero,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        minTileHeight: 48,
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        title: Text(
+          strings.networkSetupTitle,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        children: [
+          Text(strings.manualAddressHelp, style: secondaryText),
+          const SizedBox(height: 8),
+          Text(
+            strings.networkSetupDetails,
+            style: secondaryText?.copyWith(height: 1.45),
+          ),
+        ],
+      ),
     ],
   );
 
@@ -320,31 +401,34 @@ extension _DashboardPanels on _DashboardState {
             child: AspectRatio(
               aspectRatio: 16 / 9,
               child: ColoredBox(
-                color: dashboardBackground,
+                color: Colors.black,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     video.view(),
                     if (phase != VideoPhase.live)
-                      Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (!MediaQuery.disableAnimationsOf(context))
-                              const SizedBox.square(
-                                dimension: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                      ColoredBox(
+                        color: palette.surfaceContainer,
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!MediaQuery.disableAnimationsOf(context))
+                                const SizedBox.square(
+                                  dimension: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  Icons.videocam_outlined,
+                                  color: palette.primary,
                                 ),
-                              )
-                            else
-                              Icon(
-                                Icons.videocam_outlined,
-                                color: palette.primary,
-                              ),
-                            const SizedBox(height: 8),
-                            Text(label),
-                          ],
+                              const SizedBox(height: 8),
+                              Text(label),
+                            ],
+                          ),
                         ),
                       ),
                   ],
@@ -374,7 +458,61 @@ extension _DashboardPanels on _DashboardState {
     );
   }
 
+  Widget pairedButtons(List<Widget> buttons, {List<double>? widths}) =>
+      IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < buttons.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(flex: widths?[i].ceil() ?? 1, child: buttons[i]),
+            ],
+          ],
+        ),
+      );
+
+  Widget actionGrid(List<Widget> actions) => LayoutBuilder(
+    builder: (context, bounds) {
+      // Reserve space for both poses so a status update cannot shift a target.
+      final style = Theme.of(context).textTheme.labelLarge;
+      final scaler = MediaQuery.textScalerOf(context);
+      double width(String label) =>
+          (TextPainter.computeWidth(
+                    text: TextSpan(text: label, style: style),
+                    textDirection: Directionality.of(context),
+                    textScaler: scaler,
+                  ) +
+                  18)
+              .clamp(48.0, double.infinity);
+      final sit = width(strings.sit);
+      final rise = width(strings.rise);
+      final widths = [
+        width(strings.powerOnPrep),
+        width(strings.stand),
+        width(strings.releaseTorque),
+        sit > rise ? sit : rise,
+      ];
+      final content = bounds.maxWidth - 24;
+      final minimum = widths.reduce((a, b) => a + b);
+      if (minimum > content) {
+        return Column(
+          children: [
+            pairedButtons(actions.sublist(0, 2)),
+            const SizedBox(height: 8),
+            pairedButtons(actions.sublist(2)),
+          ],
+        );
+      }
+      final spare = (content - minimum) / 4;
+      return pairedButtons(
+        actions,
+        widths: [for (final w in widths) w + spare],
+      );
+    },
+  );
+
   Widget controls() {
+    const insets = EdgeInsets.symmetric(horizontal: 8, vertical: 6);
     final ready = session.canDrive;
     final currentInput = resetVersion;
     final status = session.status;
@@ -433,43 +571,56 @@ extension _DashboardPanels on _DashboardState {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.tonal(
-                  onPressed: session.canPerform(RobotCommand.prepareHome)
-                      ? () => runCommand(RobotCommand.prepareHome)
-                      : null,
-                  child: Text(strings.powerOnPrep),
+            actionGrid([
+              FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  padding: insets,
+                  backgroundColor: palette.primaryContainer,
+                  foregroundColor: palette.onPrimaryContainer,
                 ),
-                FilledButton(
-                  onPressed: session.canPerform(RobotCommand.stand)
-                      ? () => runCommand(RobotCommand.stand)
-                      : null,
-                  child: Text(strings.stand),
+                onPressed: session.canPerform(RobotCommand.prepareHome)
+                    ? () => runCommand(RobotCommand.prepareHome)
+                    : null,
+                child: Text(strings.powerOnPrep),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(padding: insets),
+                onPressed: session.canPerform(RobotCommand.stand)
+                    ? () => runCommand(RobotCommand.stand)
+                    : null,
+                child: Text(strings.stand),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: insets,
+                  foregroundColor: palette.error,
+                  side: BorderSide(color: palette.outlineVariant),
                 ),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: palette.secondary,
-                  ),
-                  onPressed: session.canPerform(RobotCommand.relax)
-                      ? () => runCommand(RobotCommand.relax)
-                      : null,
-                  child: Text(strings.releaseTorque),
+                onPressed: session.canPerform(RobotCommand.relax)
+                    ? () => runCommand(RobotCommand.relax)
+                    : null,
+                child: Text(strings.releaseTorque),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: insets,
+                  side: BorderSide(color: palette.outlineVariant),
                 ),
-                TextButton(
-                  onPressed: session.canRunSkills && skill != null
-                      ? () => session.playSkill(skill)
-                      : null,
-                  child: Text(
-                    status?.sitting == true ? strings.rise : strings.sit,
-                  ),
+                onPressed: session.canRunSkills && skill != null
+                    ? () => session.playSkill(skill)
+                    : null,
+                child: Text(
+                  status?.sitting == true ? strings.rise : strings.sit,
                 ),
-              ],
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Text(
+              posture,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 8),
-            Text(posture, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 2),
             Text(reason, style: secondaryText),
             if (capabilityHint != null && capabilityHint != reason)
               Text(capabilityHint, style: secondaryText),
@@ -484,22 +635,11 @@ extension _DashboardPanels on _DashboardState {
             if (session.releaseConfirmation == ReleaseConfirmation.unknown)
               Text(strings.releasePending),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final next in const [false, true])
-                  ChoiceChip(
-                    label: Text(next ? strings.head : strings.walk),
-                    selected: head == next,
-                    onSelected: (_) {
-                      stop();
-                      head = next;
-                      refreshView();
-                    },
-                  ),
-              ],
-            ),
+            segments([strings.walk, strings.head], head ? 1 : 0, (index) {
+              stop();
+              head = index == 1;
+              refreshView();
+            }),
             const SizedBox(height: 8),
             Row(
               children: [
@@ -535,33 +675,33 @@ extension _DashboardPanels on _DashboardState {
               ],
             ),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                TextButton.icon(
-                  onPressed: ready
-                      ? () => session.pulse(
-                          InputFrame(rt: 1, mode: head ? 'head' : 'drive'),
-                        )
-                      : null,
-                  icon: const Icon(Icons.volume_up_outlined),
-                  label: Text(strings.shortQuack),
+            pairedButtons([
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  backgroundColor: palette.surfaceContainer,
+                  padding: insets,
                 ),
-                HoldSound(
-                  strings: strings,
-                  key: ValueKey('voice-$resetVersion'),
-                  enabled: ready,
-                  onChange: (active) {
-                    if (currentInput != session.inputResetVersion) return;
-                    if (active) driveFocus.requestFocus();
-                    longCall = active;
-                    input();
-                  },
-                  onCancel: stop,
-                ),
-              ],
-            ),
+                onPressed: ready
+                    ? () => session.pulse(
+                        InputFrame(rt: 1, mode: head ? 'head' : 'drive'),
+                      )
+                    : null,
+                icon: const Icon(Icons.volume_up_outlined),
+                label: Text(strings.shortQuack, textAlign: TextAlign.center),
+              ),
+              HoldSound(
+                strings: strings,
+                key: ValueKey('voice-$resetVersion'),
+                enabled: ready,
+                onChange: (active) {
+                  if (currentInput != session.inputResetVersion) return;
+                  if (active) driveFocus.requestFocus();
+                  longCall = active;
+                  input();
+                },
+                onCancel: stop,
+              ),
+            ]),
             if (session.skills.any(
               (item) => item != 'sit_toggle' && item != 'sitstand',
             ))
@@ -733,7 +873,7 @@ extension _DashboardPanels on _DashboardState {
               width: width,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: const Color(0xff0b1927),
+                  color: palette.surfaceContainer,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Padding(
@@ -784,6 +924,11 @@ extension _DashboardPanels on _DashboardState {
     ),
   );
 
+  RoundedRectangleBorder get panelShape => RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(18),
+    side: BorderSide(color: palette.outlineVariant, width: .8),
+  );
+
   Widget panel(
     String title,
     IconData icon, {
@@ -794,7 +939,7 @@ extension _DashboardPanels on _DashboardState {
     Color? titleIconColor,
   }) => Material(
     color: prominent ? palette.surface : palette.surfaceContainerLow,
-    borderRadius: BorderRadius.circular(16),
+    shape: panelShape,
     child: Padding(
       padding: compact
           ? const EdgeInsets.fromLTRB(12, 4, 8, 10)
@@ -807,7 +952,7 @@ extension _DashboardPanels on _DashboardState {
               Icon(
                 icon,
                 size: icon == Icons.circle ? 9 : 18,
-                color: titleIconColor ?? palette.primary,
+                color: titleIconColor ?? palette.onSurfaceVariant,
               ),
               const SizedBox(width: 8),
               Expanded(
