@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">鴨鴨遙控</string>
+    <string name="searching">正在找鴨子…</string>
+    <string name="searching_hint">請確認鴨子已開機，並和手機連著同一個 Wi-Fi</string>
+    <string name="opening">找到了，正在打開…</string>
+    <string name="not_found">還沒找到鴨子</string>
+    <string name="not_found_hint">1. 鴨子開機了嗎？剛開機要等一會兒\n2. 手機和鴨子連的是同一個 Wi-Fi 嗎？\n3. 手機開著 VPN 的話，先關掉\n會自動繼續找，不用一直點</string>
+    <string name="no_wifi">手機還沒連 Wi-Fi</string>
+    <string name="no_wifi_hint">請連上和鴨子相同的 Wi-Fi，連好後會自動繼續</string>
+    <string name="lost">和鴨子斷線了</string>
+    <string name="lost_hint">正在自動重新連線…如果牠還在走，先扶住牠</string>
+    <string name="retry">馬上再找一次</string>
+    <string name="open_wifi">打開 Wi-Fi 設定</string>
+    <string name="manual">手動填鴨子位址</string>
+    <string name="manual_example">例如 192.168.1.23</string>
+    <string name="manual_invalid">位址不對，應該像 192.168.1.23 這樣</string>
+    <string name="manual_no_duck">這個位址沒有找到鴨子，請檢查數字</string>
+    <string name="connect">連線</string>
+    <string name="cancel">取消</string>
+    <string name="choose">找到這些鴨子，要連哪隻？</string>
+    <string name="off">鴨子正在關機</string>
+    <string name="off_hint">等十幾秒，完全沒動靜了再斷開電源。\n下次玩，先幫鴨子開機，再點下面的按鈕。</string>
+    <string name="search_again">重新找鴨子</string>
+</resources>

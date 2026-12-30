@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>鸭鸭遥控</title>
+  <link rel="stylesheet" href="/duck-remote/pad.css">
+  <script type="module" src="/duck-remote/app.js"></script>
+</head>
+<body data-mode="drive" class="at-home">
+  <main id="controller">
+    <div class="view" aria-hidden="true"><i class="horizon"></i></div>
+    <video id="video" playsinline muted autoplay aria-label="鸭子实时画面"></video>
+    <div class="shade" aria-hidden="true"></div>
+    <canvas class="pose" id="pose" role="img" aria-label="鸭子现在的姿态"></canvas>
+
+    <header>
+      <button type="button" class="menu-key" id="menu" aria-label="菜单" aria-expanded="false" aria-controls="menu-sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="bars" d="M5 7h14M5 12h14M5 17h9"/><path class="cross" d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <p class="link" id="link" data-state="pending" role="status"><i></i><span>连接中</span></p>
+      <div class="modes" role="group" aria-label="摇杆控制什么">
+        <button type="button" data-target="drive" aria-pressed="true">行走</button>
+        <button type="button" data-target="head" aria-pressed="false">头部</button>
+      </div>
+      <dl class="stats">
+        <div class="battery" id="battery"><dt>鸭子</dt><dd><svg viewBox="0 0 28 14" aria-hidden="true"><rect x="1" y="1" width="22" height="12" rx="3"/><rect class="charge" id="battery-charge" x="3.500" y="3.500" width="0" height="7" rx="1.500"/><path d="M25.500 5v4"/></svg><span id="battery-text">—</span><small id="battery-left"></small></dd></div>
+      </dl>
+      <button type="button" class="halt" id="halt"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span>停止</span></button>
+    </header>
+
+    <section class="stage" aria-label="画面">
+      <img class="duck" src="/duck-remote/duck.png" width="1000" height="640" alt="">
+      <div class="video-keys" id="video-keys">
+        <button type="button" class="video-state video-only" id="video-more" aria-label="画面按钮" aria-expanded="false" aria-controls="video-keys"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+        <!-- First, so the other keys stay put under the finger when this one hides. -->
+        <button type="button" class="video-state video-only" id="video-size"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg><span>看更大范围</span></button>
+        <button type="button" class="video-state" id="video-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="12" height="10" rx="2.500"/><path d="M15 11l6-3v8l-6-3"/></svg><span>打开摄像头</span></button>
+        <button type="button" class="video-state video-only" id="video-turn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2-5M19 3v5h-5"/></svg><span>转画面</span></button>
+      </div>
+      <div class="shutter video-only" role="group" aria-label="拍摄">
+        <span class="clip-time" id="clip-time" role="timer" hidden>0:00</span>
+        <button type="button" id="photo" aria-label="拍照"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.500"/></svg></button>
+        <button type="button" id="clip" aria-label="录像" aria-pressed="false"><i></i></button>
+      </div>
+    </section>
+
+    <section class="stick-zone left" id="left-stick" role="group" aria-label="左摇杆">
+      <div class="base"><svg class="ticks" viewBox="0 0 100 100"><path class="v" d="M46 10l4-4 4 4M46 90l4 4 4-4"/><path class="h" d="M10 46l-4 4 4 4M90 46l4 4-4 4"/></svg><b class="thumb"></b></div>
+      <p id="left-label">左右转弯</p>
+    </section>
+    <section class="stick-zone right" id="right-stick" role="group" aria-label="右摇杆">
+      <div class="base"><svg class="ticks" viewBox="0 0 100 100"><path class="v" d="M46 10l4-4 4 4M46 90l4 4 4-4"/><path class="h" d="M10 46l-4 4 4 4M90 46l4 4-4 4"/></svg><b class="thumb"></b></div>
+      <p id="right-label">前后左右走</p>
+    </section>
+
+    <section class="menu-sheet" id="menu-sheet" aria-label="菜单" hidden>
+      <div id="menu-list">
+        <div class="menu-actions">
+        <button type="button" id="menu-switch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h14l-4-4M20 15H6l4 4"/></svg><span>换一只鸭子</span></button>
+        <button type="button" id="menu-exit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/></svg><span>退出遥控</span></button>
+        <button type="button" class="danger" id="menu-off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7 6.500a8 8 0 1 0 10 0"/></svg><span>给鸭子关机</span></button>
+        <dl class="readings"><div><dt>还能用</dt><dd id="menu-left">—</dd></div><div><dt>舵机</dt><dd id="servo-temp">—</dd></div><div class="video-only"><dt>画面</dt><dd id="fps">—</dd></div></dl>
+        </div>
+        <div class="menu-settings">
+        <div class="setting" role="group" aria-label="语言"><span>语言 Language</span><div translate="no"><button type="button" data-setting="lang" data-value="hans" aria-pressed="false" lang="zh-Hans">简</button><button type="button" data-setting="lang" data-value="hant" aria-pressed="false" lang="zh-Hant">繁</button><button type="button" data-setting="lang" data-value="en" aria-pressed="false" lang="en">EN</button></div></div>
+        <div class="setting" role="group" aria-label="走路快慢"><span>走路快慢</span><div><button type="button" data-setting="pace" data-value="slow" aria-pressed="false">慢</button><button type="button" data-setting="pace" data-value="normal" aria-pressed="false">正常</button></div></div>
+        <div class="setting" role="group" aria-label="界面大小"><span>界面大小</span><div><button type="button" data-setting="size" data-value="small" aria-pressed="false">小</button><button type="button" data-setting="size" data-value="medium" aria-pressed="false">中</button></div></div>
+        <div class="setting" id="loudness" role="group" aria-label="叫声大小"><span>叫声大小</span><div><button type="button" data-loudness="0" aria-pressed="false">小</button><button type="button" data-loudness="1" aria-pressed="false">中</button><button type="button" data-loudness="2" aria-pressed="false">大</button></div></div>
+        <div class="setting" role="group" aria-label="姿态小框"><span>姿态小框</span><div><button type="button" data-setting="pose" data-value="off" aria-pressed="false">关</button><button type="button" data-setting="pose" data-value="on" aria-pressed="false">开</button></div></div>
+        <div class="setting" id="pickup" role="group" aria-label="抱起自动停"><span>抱起自动停</span><div><button type="button" data-on="false" aria-pressed="false">关</button><button type="button" data-on="true" aria-pressed="false">开</button></div></div>
+        <div class="setting" id="light" hidden role="group" aria-label="补光灯"><span>补光灯</span><div><button type="button" data-on="false" aria-pressed="false">关</button><button type="button" data-on="true" aria-pressed="false">开</button></div></div>
+        </div>
+      </div>
+      <div id="menu-confirm" hidden>
+        <h2>要给鸭子关机吗？</h2>
+        <p>关机时腿会变软，请先扶住它。</p>
+        <div class="answers"><button type="button" id="off-no">取消</button><button type="button" class="danger" id="off-yes">关机</button></div>
+      </div>
+    </section>
+
+    <section class="drawer" id="drawer" aria-label="动作和表情" hidden>
+      <div id="drawer-list">
+      <h2>自己走</h2><div class="chips"><button type="button" id="follow">跟着我走</button></div>
+      <h2>动作</h2><div class="chips" id="actions"></div>
+      <h2>表情</h2><div class="chips" id="faces"></div>
+      <p id="catalog-note" role="status"></p>
+      </div>
+      <div id="follow-confirm" hidden>
+        <h3>让鸭子跟着你走？</h3>
+        <p>它会自己走。放在平地上，离桌边和台阶远一点。</p>
+        <p>你站到它正前方，让它看到你全身和脚。</p>
+        <p>按红色停止键，或离开这个 App，它就停。</p>
+        <div class="answers"><button type="button" id="follow-no">取消</button><button type="button" class="yes" id="follow-yes">开始跟随</button></div>
+      </div>
+    </section>
+
+    <div class="notices">
+      <p class="alert" id="alert" role="alert" hidden></p>
+      <p class="autonomy" id="autonomy" role="status" hidden></p>
+    </div>
+    <p class="pose-note" id="pose-note" role="status" hidden></p>
+    <div class="pose-bin" id="pose-bin" aria-hidden="true" hidden><span><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg><b>拖到这里关掉</b></span></div>
+    <p class="toast" id="toast" role="status" aria-live="polite" hidden></p>
+
+    <nav aria-label="快捷操作">
+      <button type="button" class="key relax" id="relax"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg><span>卸力<small class="tip">按住1秒</small></span></button>
+      <button type="button" class="key go" id="start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7 6.500a8 8 0 1 0 10 0"/></svg><span>起立/启停<small>再按一次能走</small></span></button>
+      <button type="button" class="key" id="open-drawer" aria-expanded="false" aria-controls="drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg><span>动作<small>翻滚 踢球…</small></span></button>
+      <button type="button" class="key" id="call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20c-2-3-3-6-3-9a6 6 0 0 1 11.500-2.500L21 9l-4 2 4 2.500-5 .5c-.5 2-.5 4 .5 6M11 8.500v.1"/></svg><span>叫<small class="tip">按住长叫</small></span></button>
+    </nav>
+  </main>
+
+  <section class="home" id="home" aria-label="开始页">
+    <svg class="figure" viewBox="50 36 826 316" aria-hidden="true">
+      <ellipse class="floor" cx="457" cy="318" rx="170" ry="15"/>
+      <image href="/duck-remote/duck.png" x="207" y="28" width="500" height="320"/>
+      <path class="lead" d="M168 190H330L416 178M724 108H610L500 84M724 226H620L505 214"/>
+      <circle cx="416" cy="178" r="3"/><circle cx="500" cy="84" r="3"/><circle cx="505" cy="214" r="3"/>
+      <g id="home-battery"><rect x="60" y="158" width="42" height="18"/><text class="name" x="81" y="171.500">电量</text><text class="value" x="60" y="196">—</text><text class="note" x="60" y="215"></text></g>
+      <g id="home-eye"><rect x="732" y="78" width="42" height="18"/><text class="name" x="753" y="91.500">眼睛</text><text class="value" x="732" y="116">—</text><text class="note" x="732" y="135"></text></g>
+      <g id="home-heat"><rect x="732" y="194" width="42" height="18"/><text class="name" x="753" y="207.500">温度</text><text class="value" x="732" y="232">—</text><text class="note" x="732" y="251"></text></g>
+    </svg>
+    <h1>鸭鸭遥控</h1>
+    <p class="spoken" id="home-spoken"></p>
+    <p class="link" id="home-link" data-state="pending" role="status"><i></i><span>连接中</span></p>
+    <button type="button" class="home-switch" id="home-switch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h14l-4-4M20 15H6l4 4"/></svg><span>换一只鸭子</span></button>
+    <p class="credit">鸭子模型 © Pollen Robotics，CC BY-NC-SA，已转成图片和简化模型</p>
+    <button type="button" class="home-start" id="home-start">开始遥控</button>
+  </section>
+</body>
+</html>

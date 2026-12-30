@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Duck Remote</string>
+    <string name="searching">Looking for the duck…</string>
+    <string name="searching_hint">Make sure the duck is on and on the same Wi-Fi as this phone</string>
+    <string name="opening">Found it, opening…</string>
+    <string name="not_found">No duck found yet</string>
+    <string name="not_found_hint">1. Is the duck on? It needs a moment after starting\n2. Are the phone and the duck on the same Wi-Fi?\n3. If this phone uses a VPN, turn it off\nIt keeps looking by itself</string>
+    <string name="no_wifi">This phone is not on Wi-Fi</string>
+    <string name="no_wifi_hint">Join the same Wi-Fi as the duck. It goes on by itself then</string>
+    <string name="lost">Lost the duck</string>
+    <string name="lost_hint">Reconnecting… If it is still walking, hold it first</string>
+    <string name="retry">Look again now</string>
+    <string name="open_wifi">Open Wi-Fi settings</string>
+    <string name="manual">Type the duck\'s address</string>
+    <string name="manual_example">For example 192.168.1.23</string>
+    <string name="manual_invalid">It should look like 192.168.1.23</string>
+    <string name="manual_no_duck">No duck at this address. Check the numbers</string>
+    <string name="connect">Connect</string>
+    <string name="cancel">Cancel</string>
+    <string name="choose">Found these ducks. Which one?</string>
+    <string name="off">The duck is turning off</string>
+    <string name="off_hint">Wait some seconds until nothing moves, then cut the power.\nNext time, turn the duck on first, then press the button below.</string>
+    <string name="search_again">Look for the duck again</string>
+</resources>
