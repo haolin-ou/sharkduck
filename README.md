@@ -4,13 +4,15 @@ Android controls for a Microduck running the kissqy console. Connect over local 
 
 **[Download the Android APK](https://raw.githubusercontent.com/haolin-ou/sharkduck/v3.6/downloads/SharkDuck-3.6.apk)** · [SHA-256](downloads/SHA256SUMS) · [3.6 source](duck-remote/) · [Previous Flutter version](README-v0.2.1.md)
 
-| Camera and pose overlay | Phone and robot |
+| Phone screen · Camera and pose | First-person view · Phone and robot |
 | :---: | :---: |
 | [![Live camera with pose inset](demo/live.gif)](demo/live.mp4) | <a href="demo/bench.mp4"><img src="demo/bench.gif" width="144" alt="Moving the robot beside the phone"></a> |
 
 [Connection and controls · 19 s](demo/dashboard.mp4) · [Camera and sticks · 31 s](demo/live.mp4) · [Pose changes · 23 s](demo/pose.mp4) · [Physical demonstration · 31 s](demo/bench.mp4)
 
-The clips are silent excerpts from two recordings. The physical demonstration includes manual handling. [See the fall and leg inspection](https://github.com/haolin-ou/microduck-mechanism-study/tree/main/media/field-36).
+**Two views of the same trial.** The phone screen recording shows the dashboard, live camera and 3D pose. The operator’s first-person recording shows the handset and physical robot together, including manual handling. The silent excerpts have separate timelines.
+
+[Watch the fall and leg inspection](https://github.com/haolin-ou/microduck-mechanism-study/tree/main/media/field-36). The builder later reattached the leg. No post-repair footage is included here.
 
 ## Install and connect
 
